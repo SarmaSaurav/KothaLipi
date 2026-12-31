@@ -1,0 +1,5 @@
+• Tiny offline Assamese spell & grammar checker (89 KiB compressed dictionary, pure Kotlin)
+• Catches repeated words, Bengali র -> Assamese ৰ, pause periods / orphan dari, and phonetic confusables
+• Redesigned warm graphite/paper UI on a strict 4dp grid with nested radii and tabular numerals
+• Added live elapsed recording timer and signal-driven 5-bar amplitude waveform
+• Synced Assamese voice keyboard and home-screen widget to the refined palette
