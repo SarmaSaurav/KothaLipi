@@ -8,6 +8,23 @@ IssueTracker: https://github.com/SarmaSaurav/KothaLipi/issues
 Changelog: https://github.com/SarmaSaurav/KothaLipi/releases
 
 AutoName: KothaLipi
+Summary: Offline Assamese speech-to-text dictation, voice-note transcriber & keyboard
+Description: |-
+  KothaLipi is a fast, privacy-first, 100% offline Assamese speech-to-text app
+  powered by Telegram's open-source TinyASR engine (Apache 2.0) and Silero VAD (MIT).
+
+  It requests no INTERNET permission, contains no trackers, and processes all
+  audio locally on the device.
+
+  Features:
+  * Live Assamese dictation with real-time preview and pause refinement
+  * Voice-note and audio file transcription (.opus, .ogg, .m4a, .mp3, .wav, .flac)
+  * Assamese voice keyboard (IME) for dictating into other apps
+  * Background recording foreground service with notification Stop button
+  * Quick Settings tile and home-screen widget
+  * Local searchable transcript history with .txt and .srt subtitle export
+  * Assamese script polish (Bengali র to Assamese ৰ, danda spacing, numerals)
+  * Bilingual English and Assamese interface
 
 RepoType: git
 Repo: https://github.com/SarmaSaurav/KothaLipi.git
@@ -17,12 +34,17 @@ Builds:
     versionCode: 5
     commit: v1.4.1
     subdir: app
+    output: build/outputs/apk/release/app-universal-release-unsigned.apk
+    sudo:
+      - apt-get update
+      - apt-get install -y --no-install-recommends curl ca-certificates gcc libc-dev make rustup
     gradle:
       - yes
     prebuild:
+      - rustup default 1.100.1
+      - rustup target add aarch64-linux-android x86_64-linux-android
       - cd .. && bash scripts/fetch_tinyasr.sh
       - cd .. && bash scripts/fetch_models.sh
-      - cd .. && rustup target add aarch64-linux-android x86_64-linux-android
       - cd .. && ANDROID_NDK_HOME="$$NDK$$" bash native/build_android.sh
     ndk: 28.2.13676358
 
