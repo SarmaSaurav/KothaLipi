@@ -1,0 +1,35 @@
+# Gradle / Android build outputs
+.gradle/
+.kotlin/
+build/
+app/build/
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.log
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Prebuilt native libraries & cloned upstream engine (built from source for F-Droid)
+app/src/main/jniLibs/
+native/tinyasr/
+native/**/target/
+
+# Large model weights (fetched via scripts/fetch_models.ps1 or scripts/fetch_models.sh)
+app/src/main/assets/models/*.gz
+app/src/main/assets/models/*.tzf
+app/src/main/assets/models/*.onnx
+app/src/main/assets/models/*.tpar
+
+# Keystores & secrets
+*.jks
+*.keystore
+keystore.properties

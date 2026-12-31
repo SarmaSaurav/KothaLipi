@@ -1,0 +1,1 @@
+-keep class com.axomiya.tinyasr.asr.TinyAsrNative { *; }
