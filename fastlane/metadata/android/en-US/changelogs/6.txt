@@ -1,0 +1,4 @@
+• Automatically use Assamese dari (।) instead of ASCII period (.) on pauses
+• Strip redundant orphan period/pipe tokens emitted after an existing dari (। .)
+• Added bilingual toggle in Settings -> Assamese script polish
+• Preserves decimals (৩.৫), ellipses (...), and English filenames/text
