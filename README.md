@@ -88,4 +88,5 @@ An offline, on-device **Assamese (`as`)** speech-to-text Android app built with 
 
 - Speech recognition engine & Assamese model pack: [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) & [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) (Apache 2.0).
 - Voice activity detection: Silero VAD (included in TinyASR model bundle).
+- Offline Assamese spell-check dictionary: [`chaipau/Assamese-Spellchecker`](https://github.com/chaipau/Assamese-Spellchecker) (`app/src/main/assets/dict/as_IN.dic`, 18,347 words, MPL/LGPL/GPL; original wordlist contributors Amitakhya Phukan & Navanath Saharia).
 - App source code licensed under the [Apache License 2.0](LICENSE).

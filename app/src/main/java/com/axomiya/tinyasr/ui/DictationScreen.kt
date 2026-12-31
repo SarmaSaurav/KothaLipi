@@ -50,6 +50,7 @@ import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Spellcheck
 import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material3.Button
@@ -102,8 +103,10 @@ import androidx.compose.ui.unit.sp
 import android.content.Intent
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
+import com.axomiya.tinyasr.asr.AssameseGrammarChecker
 import com.axomiya.tinyasr.asr.DecodingMode
 import com.axomiya.tinyasr.asr.EnginePhase
+import com.axomiya.tinyasr.asr.GrammarIssue
 import com.axomiya.tinyasr.asr.ModelExtractor
 import com.axomiya.tinyasr.asr.NumeralStyle
 import com.axomiya.tinyasr.asr.PolishOptions
@@ -111,8 +114,10 @@ import com.axomiya.tinyasr.asr.SpeechUiState
 import com.axomiya.tinyasr.data.TranscriptRecord
 import com.axomiya.tinyasr.i18n.AppStrings
 import com.axomiya.tinyasr.i18n.UiLanguage
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Locale
 
 enum class AppTab {
@@ -141,6 +146,7 @@ fun DictationScreen(
     onUpdatePolish: (PolishOptions) -> Unit,
     onToggleAutoSave: (Boolean) -> Unit,
     onPolishNow: () -> Unit,
+    onRunGrammarCheck: (String) -> List<GrammarIssue>,
     onMicClick: () -> Unit,
     onImportAudio: () -> Unit,
     onCancelFile: () -> Unit,
@@ -164,6 +170,25 @@ fun DictationScreen(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showCheckSheet by remember { mutableStateOf(false) }
+    var checkIssues by remember { mutableStateOf<List<GrammarIssue>>(emptyList()) }
+    var isChecking by remember { mutableStateOf(false) }
+    var ignoredIssueIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    fun launchGrammarCheck() {
+        val snapshot = uiState.committedText
+        if (snapshot.isBlank()) return
+        ignoredIssueIds = emptySet()
+        showCheckSheet = true
+        isChecking = true
+        scope.launch {
+            val found = withContext(Dispatchers.Default) {
+                onRunGrammarCheck(snapshot)
+            }
+            checkIssues = found
+            isChecking = false
+        }
+    }
 
     val isListening = uiState.phase == EnginePhase.LISTENING
     val isFinalizing = uiState.phase == EnginePhase.FINALIZING
@@ -331,6 +356,7 @@ fun DictationScreen(
                                 isListening = isListening,
                                 isTranscribingFile = isTranscribingFile,
                                 onEditTranscript = onEditTranscript,
+                                onCheckText = { launchGrammarCheck() },
                                 onSave = {
                                     onSaveCurrent()
                                     scope.launch {
@@ -414,6 +440,40 @@ fun DictationScreen(
 
                 Spacer(modifier = Modifier.height(16.dp))
             }
+        }
+    }
+
+    if (showCheckSheet) {
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val visibleIssues = remember(checkIssues, ignoredIssueIds) {
+            checkIssues.filterNot { it.id in ignoredIssueIds }
+        }
+        ModalBottomSheet(
+            onDismissRequest = { showCheckSheet = false },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        ) {
+            LanguageCheckSheet(
+                strings = strings,
+                uiLanguage = uiLanguage,
+                isChecking = isChecking,
+                issues = visibleIssues,
+                onApply = { issue, replacement ->
+                    val updated = AssameseGrammarChecker.applyIssue(uiState.committedText, issue, replacement)
+                    onEditTranscript(updated)
+                    scope.launch {
+                        val refreshed = withContext(Dispatchers.Default) {
+                            onRunGrammarCheck(updated)
+                        }
+                        checkIssues = refreshed
+                    }
+                },
+                onIgnore = { issue ->
+                    ignoredIssueIds = ignoredIssueIds + issue.id
+                },
+                onClose = { showCheckSheet = false },
+            )
         }
     }
 
@@ -799,6 +859,7 @@ private fun TranscriptCanvas(
     isListening: Boolean,
     isTranscribingFile: Boolean,
     onEditTranscript: (String) -> Unit,
+    onCheckText: () -> Unit,
     onSave: () -> Unit,
     onExportTxt: () -> Unit,
     onExportSrt: () -> Unit,
@@ -909,6 +970,7 @@ private fun TranscriptCanvas(
                     )
                     if (!isActive && uiState.committedText.isNotBlank()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
+                            FooterIconAction(Icons.Outlined.Spellcheck, strings.checkText, onCheckText)
                             FooterIconAction(Icons.Outlined.BookmarkAdd, strings.save, onSave)
                             FooterIconAction(Icons.Outlined.Description, strings.exportTxt, onExportTxt)
                             if (!uiState.lastSrtContent.isNullOrBlank()) {
@@ -1580,6 +1642,149 @@ private fun SettingsAndModelSheet(
 
         Spacer(modifier = Modifier.height(16.dp))
 
+        OutlinedButton(
+            onClick = onClose,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Text(strings.close)
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LanguageCheckSheet(
+    strings: AppStrings,
+    uiLanguage: UiLanguage,
+    isChecking: Boolean,
+    issues: List<GrammarIssue>,
+    onApply: (GrammarIssue, String) -> Unit,
+    onIgnore: (GrammarIssue) -> Unit,
+    onClose: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp)
+            .padding(bottom = 24.dp),
+    ) {
+        Text(
+            text = strings.checkSheetTitle,
+            style = MaterialTheme.typography.titleLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = when {
+                isChecking -> strings.checkingText
+                issues.isEmpty() -> strings.noIssuesFound
+                else -> strings.issuesCount(issues.size)
+            },
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+
+        when {
+            isChecking -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 24.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        color = MaterialTheme.colorScheme.primary,
+                        strokeWidth = 2.5.dp,
+                        modifier = Modifier.size(28.dp),
+                    )
+                }
+            }
+            issues.isEmpty() -> {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text(
+                        text = strings.noIssuesFound,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.padding(16.dp),
+                    )
+                }
+            }
+            else -> {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    issues.forEach { issue ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.background,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                ) {
+                                    Text(
+                                        text = issue.original,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.weight(1f),
+                                    )
+                                    TextButton(
+                                        onClick = { onIgnore(issue) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    ) {
+                                        Text(
+                                            text = strings.ignore,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = if (uiLanguage == UiLanguage.ASSAMESE) issue.noteAs else issue.noteEn,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                                Spacer(modifier = Modifier.height(8.dp))
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    issue.suggestions.forEach { replacement ->
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surface,
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)),
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(8.dp))
+                                                .clickable { onApply(issue, replacement) },
+                                        ) {
+                                            Text(
+                                                text = replacement,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.height(16.dp))
         OutlinedButton(
             onClick = onClose,
             shape = RoundedCornerShape(10.dp),

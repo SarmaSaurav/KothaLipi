@@ -26,6 +26,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import com.axomiya.tinyasr.asr.AssameseGrammarChecker
 import com.axomiya.tinyasr.asr.AssameseSpeechEngine
 import com.axomiya.tinyasr.asr.EnginePhase
 import com.axomiya.tinyasr.data.TranscriptStore
@@ -180,6 +181,9 @@ class MainActivity : ComponentActivity() {
                         prefs.edit().putBoolean(KothaLipiApp.KEY_AUTO_SAVE, enabled).apply()
                     },
                     onPolishNow = { speechEngine.applyPolishToCurrentTranscript() },
+                    onRunGrammarCheck = { text ->
+                        AssameseGrammarChecker.check(text, app.spellChecker)
+                    },
                     onMicClick = {
                         if (uiState.phase == EnginePhase.LISTENING) {
                             app.stopDictationService()

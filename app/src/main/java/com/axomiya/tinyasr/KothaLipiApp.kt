@@ -2,6 +2,7 @@ package com.axomiya.tinyasr
 
 import android.app.Application
 import android.content.Context
+import com.axomiya.tinyasr.asr.AssameseSpellChecker
 import com.axomiya.tinyasr.asr.AssameseSpeechEngine
 import com.axomiya.tinyasr.asr.DecodingMode
 import com.axomiya.tinyasr.asr.EnginePhase
@@ -28,6 +29,7 @@ class KothaLipiApp : Application() {
         private set
     lateinit var transcriptStore: TranscriptStore
         private set
+    val spellChecker: AssameseSpellChecker by lazy { AssameseSpellChecker(applicationContext) }
 
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
