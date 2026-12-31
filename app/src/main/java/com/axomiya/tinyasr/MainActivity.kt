@@ -27,24 +27,24 @@ import androidx.compose.runtime.setValue
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import com.axomiya.tinyasr.asr.AssameseSpeechEngine
-import com.axomiya.tinyasr.asr.DecodingMode
 import com.axomiya.tinyasr.asr.EnginePhase
-import com.axomiya.tinyasr.asr.NumeralStyle
-import com.axomiya.tinyasr.asr.PolishOptions
 import com.axomiya.tinyasr.data.TranscriptStore
 import com.axomiya.tinyasr.i18n.UiLanguage
 import com.axomiya.tinyasr.i18n.stringsFor
 import com.axomiya.tinyasr.ui.AppTab
 import com.axomiya.tinyasr.ui.DictationScreen
 import com.axomiya.tinyasr.ui.theme.AxomiyaVoiceTheme
+import com.axomiya.tinyasr.widget.DictationWidgetProvider
 
 class MainActivity : ComponentActivity() {
+    private lateinit var app: KothaLipiApp
     private lateinit var speechEngine: AssameseSpeechEngine
     private lateinit var transcriptStore: TranscriptStore
 
     private val hasMicPermission = mutableStateOf(false)
     private val permanentlyDenied = mutableStateOf(false)
     private val activeTabState = mutableStateOf(AppTab.DICTATE)
+    private val pendingStartMic = mutableStateOf(false)
     private var pendingExportContent: String? = null
     private var exportedToastMsg: String = "File exported"
 
@@ -55,8 +55,15 @@ class MainActivity : ComponentActivity() {
         permanentlyDenied.value = !granted &&
             !ActivityCompat.shouldShowRequestPermissionRationale(this, Manifest.permission.RECORD_AUDIO)
         if (granted) {
-            speechEngine.startListening()
+            requestNotificationPermissionIfNeeded()
+            app.startDictationWithService()
         }
+    }
+
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Foreground service works either way; notification is optional visibility.
     }
 
     private val audioPickerLauncher = registerForActivityResult(
@@ -88,30 +95,17 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val initialLang = UiLanguage.fromCode(prefs.getString(KEY_UI_LANG, UiLanguage.ENGLISH.code))
-        val initialMode = if (prefs.getString(KEY_MODE, null) == DecodingMode.FAST.name) {
-            DecodingMode.FAST
-        } else {
-            DecodingMode.ACCURATE
-        }
-        val initialPolish = PolishOptions(
-            normalizeRa = prefs.getBoolean(KEY_POLISH_RA, true),
-            fixPunctuationSpacing = prefs.getBoolean(KEY_POLISH_PUNCT, true),
-            numeralStyle = NumeralStyle.entries.firstOrNull {
-                it.name == prefs.getString(KEY_NUMERAL_STYLE, NumeralStyle.KEEP.name)
-            } ?: NumeralStyle.KEEP,
-        )
-        val initialAutoSave = prefs.getBoolean(KEY_AUTO_SAVE, false)
+        app = application as KothaLipiApp
+        transcriptStore = app.transcriptStore
+        speechEngine = app.speechEngine
 
-        transcriptStore = TranscriptStore(applicationContext)
-        speechEngine = AssameseSpeechEngine(applicationContext)
-        speechEngine.setDecodingMode(initialMode)
-        speechEngine.setPolishOptions(initialPolish)
+        val prefs = getSharedPreferences(KothaLipiApp.PREFS_NAME, Context.MODE_PRIVATE)
+        val initialLang = UiLanguage.fromCode(prefs.getString(KothaLipiApp.KEY_UI_LANG, UiLanguage.ENGLISH.code))
+        val initialAutoSave = prefs.getBoolean(KothaLipiApp.KEY_AUTO_SAVE, false)
+
         speechEngine.initialize()
         refreshPermissionState()
-
-        handleIncomingAudioIntent(intent)
+        handleIncomingIntent(intent)
 
         setContent {
             val uiState by speechEngine.state.collectAsState()
@@ -120,23 +114,22 @@ class MainActivity : ComponentActivity() {
             var autoSave by remember { mutableStateOf(initialAutoSave) }
             var searchQuery by remember { mutableStateOf("") }
             val activeTab by activeTabState
+            val wantStartMic by pendingStartMic
             val strings = remember(uiLanguage) { stringsFor(uiLanguage) }
             exportedToastMsg = strings.exportedToast
 
-            // Auto-save finished mic or file sessions when enabled.
-            LaunchedEffect(uiState.completedSession, autoSave) {
-                val ev = uiState.completedSession ?: return@LaunchedEffect
-                if (autoSave && ev.text.isNotBlank()) {
-                    transcriptStore.save(
-                        title = ev.titleHint.orEmpty(),
-                        text = ev.text,
-                        source = ev.source,
-                        durationMs = ev.durationMs,
-                        srtContent = ev.srtContent,
-                    )
-                    transcriptStore.refresh(searchQuery)
+            // Trigger one-tap dictation once the model finishes loading (from QS tile or widget).
+            LaunchedEffect(wantStartMic, uiState.phase, hasMicPermission.value) {
+                if (wantStartMic && uiState.phase == EnginePhase.READY) {
+                    pendingStartMic.value = false
+                    activeTabState.value = AppTab.DICTATE
+                    if (hasMicPermission.value) {
+                        requestNotificationPermissionIfNeeded()
+                        app.startDictationWithService()
+                    } else {
+                        micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                    }
                 }
-                speechEngine.consumeCompletedSession()
             }
 
             DisposableEffect(uiState.phase) {
@@ -166,30 +159,32 @@ class MainActivity : ComponentActivity() {
                     onSelectTab = { activeTabState.value = it },
                     onToggleLanguage = { lang ->
                         uiLanguage = lang
-                        prefs.edit().putString(KEY_UI_LANG, lang.code).apply()
+                        prefs.edit().putString(KothaLipiApp.KEY_UI_LANG, lang.code).apply()
+                        DictationWidgetProvider.refreshAll(this)
                     },
                     onToggleMode = { mode ->
                         speechEngine.setDecodingMode(mode)
-                        prefs.edit().putString(KEY_MODE, mode.name).apply()
+                        prefs.edit().putString(KothaLipiApp.KEY_MODE, mode.name).apply()
                     },
                     onUpdatePolish = { opts ->
                         speechEngine.setPolishOptions(opts)
                         prefs.edit()
-                            .putBoolean(KEY_POLISH_RA, opts.normalizeRa)
-                            .putBoolean(KEY_POLISH_PUNCT, opts.fixPunctuationSpacing)
-                            .putString(KEY_NUMERAL_STYLE, opts.numeralStyle.name)
+                            .putBoolean(KothaLipiApp.KEY_POLISH_RA, opts.normalizeRa)
+                            .putBoolean(KothaLipiApp.KEY_POLISH_PUNCT, opts.fixPunctuationSpacing)
+                            .putString(KothaLipiApp.KEY_NUMERAL_STYLE, opts.numeralStyle.name)
                             .apply()
                     },
                     onToggleAutoSave = { enabled ->
                         autoSave = enabled
-                        prefs.edit().putBoolean(KEY_AUTO_SAVE, enabled).apply()
+                        prefs.edit().putBoolean(KothaLipiApp.KEY_AUTO_SAVE, enabled).apply()
                     },
                     onPolishNow = { speechEngine.applyPolishToCurrentTranscript() },
                     onMicClick = {
                         if (uiState.phase == EnginePhase.LISTENING) {
-                            speechEngine.stopListening()
+                            app.stopDictationService()
                         } else {
-                            speechEngine.startListening()
+                            requestNotificationPermissionIfNeeded()
+                            app.startDictationWithService()
                         }
                     },
                     onImportAudio = {
@@ -233,12 +228,12 @@ class MainActivity : ComponentActivity() {
                     },
                     onExportTxt = { title, text ->
                         pendingExportContent = text
-                        val safeName = sanitizeFilename(title).ifEmpty { "axomiya_transcript" }
+                        val safeName = sanitizeFilename(title).ifEmpty { "kothalipi_transcript" }
                         exportDocumentLauncher.launch("$safeName.txt")
                     },
                     onExportSrt = { title, srt ->
                         pendingExportContent = srt
-                        val safeName = sanitizeFilename(title).ifEmpty { "axomiya_subtitles" }
+                        val safeName = sanitizeFilename(title).ifEmpty { "kothalipi_subtitles" }
                         exportDocumentLauncher.launch("$safeName.srt")
                     },
                     onClear = { speechEngine.clearTranscript() },
@@ -267,7 +262,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        handleIncomingAudioIntent(intent)
+        handleIncomingIntent(intent)
     }
 
     override fun onResume() {
@@ -275,25 +270,13 @@ class MainActivity : ComponentActivity() {
         refreshPermissionState()
     }
 
-    override fun onStop() {
-        super.onStop()
-        if (::speechEngine.isInitialized && speechEngine.state.value.phase == EnginePhase.LISTENING) {
-            speechEngine.stopListening()
-        }
-    }
-
-    override fun onDestroy() {
-        super.onDestroy()
-        if (::speechEngine.isInitialized) {
-            speechEngine.release()
-        }
-        if (::transcriptStore.isInitialized) {
-            transcriptStore.close()
-        }
-    }
-
-    private fun handleIncomingAudioIntent(intent: Intent?) {
+    private fun handleIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(EXTRA_START_MIC, false)) {
+            intent.removeExtra(EXTRA_START_MIC)
+            pendingStartMic.value = true
+            return
+        }
         val uri: Uri? = when (intent.action) {
             Intent.ACTION_SEND -> {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -315,6 +298,18 @@ class MainActivity : ComponentActivity() {
         activeTabState.value = AppTab.DICTATE
         val name = resolveDisplayName(uri)
         speechEngine.transcribeAudioUri(uri, name)
+    }
+
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 
     private fun resolveDisplayName(uri: Uri): String {
@@ -346,12 +341,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val PREFS_NAME = "axomiya_voice_prefs"
-        private const val KEY_UI_LANG = "ui_lang"
-        private const val KEY_MODE = "decoding_mode"
-        private const val KEY_POLISH_RA = "polish_normalize_ra"
-        private const val KEY_POLISH_PUNCT = "polish_punctuation"
-        private const val KEY_NUMERAL_STYLE = "polish_numeral_style"
-        private const val KEY_AUTO_SAVE = "auto_save_history"
+        const val EXTRA_START_MIC = "com.axomiya.tinyasr.extra.START_MIC"
     }
 }

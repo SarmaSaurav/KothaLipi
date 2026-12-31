@@ -2,7 +2,7 @@
 
 An offline, on-device **Assamese (`as`)** speech-to-text Android app built with **Kotlin + Jetpack Compose (Material 3)** and powered by Telegram's open-source [**TinyASR**](https://github.com/dkaraush/tinyasr) engine ([`TelegramMessenger/TinyASR`](https://huggingface.co/TelegramMessenger/TinyASR) on Hugging Face, Apache 2.0).
 
-## Features (v1.1)
+## Features (v1.2)
 
 - **100% Offline Assamese Dictation** — No `INTERNET` permission required. The bundled `gu-bn-pa-si-or-as.tzf`, `silero_vad.onnx`, and `tinypar.tpar` models (~39 MiB compressed) are unpacked once on first launch and streamed via `tinyasr_load_file`.
 - **Real-Time Streaming + Second-Pass Accuracy** — Live partial words update as you speak and refine automatically on pauses, with `tinypar` paragraph formatting on stop.
@@ -10,6 +10,8 @@ An offline, on-device **Assamese (`as`)** speech-to-text Android app built with 
 - **Transcript History & Search** — Local SQLite history store with live search, title/body editing, source badges (`Mic` / `Audio`), Delete with Undo, optional Auto-save, and `.txt` / `.srt` subtitle export.
 - **Assamese Script Polish** — Optional toggles to normalize Bengali `র` (U+09B0) → Assamese `ৰ` (U+09F0), clean danda (`।`) and punctuation spacing, and switch numerals (`Keep` / `০–৯` / `0–9`).
 - **Bilingual UI (EN | অ)** — Instant English / অসমীয়া interface toggle persisted across launches.
+- **Background Recording** — Microphone foreground service (`DictationService`) keeps recording when the screen locks or you switch apps, with a live timer, preview snippet, and notification **Stop** action.
+- **One-Tap Entry Points** — Quick Settings tile (`DictationTileService`) and resizable home-screen widget (`DictationWidgetProvider`) showing your latest transcript snippet.
 - **Big-Core Thread Pinning & 16 KB Page Alignment** — Native `libtinyasr_jni.so` pins the recognition worker thread to high-capacity CPU cores and links with `-Wl,-z,max-page-size=16384`.
 
 ## Building from Source
@@ -70,7 +72,6 @@ An offline, on-device **Assamese (`as`)** speech-to-text Android app built with 
 
 ## Planned Roadmap
 
-- **v1.2:** Background recording foreground service + Quick Settings tile & home-screen widget
 - **v1.3:** Linux native build script, ABI splits, release signing, GitHub Releases & F-Droid submission
 - **v1.4:** Assamese Voice Keyboard (`InputMethodService`)
 - **v1.5:** Optional on-demand English pack + `tinylid` spoken language detection
