@@ -1,10 +1,9 @@
 package com.axomiya.tinyasr.ui
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -12,6 +11,8 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,26 +37,21 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AudioFile
-import androidx.compose.material.icons.rounded.AutoFixHigh
-import androidx.compose.material.icons.rounded.BookmarkAdd
-import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.DeleteOutline
-import android.content.Intent
-import android.provider.Settings
-import android.view.inputmethod.InputMethodManager
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Keyboard
-import androidx.compose.material.icons.rounded.Mic
-import androidx.compose.material.icons.rounded.MicOff
-import androidx.compose.material.icons.rounded.OfflinePin
-import androidx.compose.material.icons.rounded.Refresh
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.Share
-import androidx.compose.material.icons.rounded.Speed
+import androidx.compose.material.icons.outlined.AudioFile
+import androidx.compose.material.icons.outlined.AutoFixHigh
+import androidx.compose.material.icons.outlined.BookmarkAdd
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Keyboard
+import androidx.compose.material.icons.outlined.Mic
+import androidx.compose.material.icons.outlined.MicOff
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Speed
+import androidx.compose.material.icons.outlined.Subtitles
 import androidx.compose.material.icons.rounded.Stop
-import androidx.compose.material.icons.rounded.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,6 +76,7 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -90,17 +87,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
-import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Intent
+import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
 import com.axomiya.tinyasr.asr.DecodingMode
 import com.axomiya.tinyasr.asr.EnginePhase
 import com.axomiya.tinyasr.asr.ModelExtractor
@@ -110,12 +111,17 @@ import com.axomiya.tinyasr.asr.SpeechUiState
 import com.axomiya.tinyasr.data.TranscriptRecord
 import com.axomiya.tinyasr.i18n.AppStrings
 import com.axomiya.tinyasr.i18n.UiLanguage
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.Locale
 
 enum class AppTab {
     DICTATE,
     HISTORY,
 }
+
+// Single calm ease-out curve across the entire interface (no bouncy springs).
+private val EaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -157,7 +163,7 @@ fun DictationScreen(
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
-    var showInfoSheet by remember { mutableStateOf(false) }
+    var showSettingsSheet by remember { mutableStateOf(false) }
 
     val isListening = uiState.phase == EnginePhase.LISTENING
     val isFinalizing = uiState.phase == EnginePhase.FINALIZING
@@ -165,6 +171,20 @@ fun DictationScreen(
     val isBusyLoading = uiState.phase == EnginePhase.INITIALIZING ||
         uiState.phase == EnginePhase.EXTRACTING ||
         uiState.phase == EnginePhase.LOADING
+
+    // Live elapsed timer for the signature status line while recording.
+    var elapsedSeconds by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isListening) {
+        if (isListening) {
+            elapsedSeconds = 0
+            while (true) {
+                delay(1000L)
+                elapsedSeconds += 1
+            }
+        } else {
+            elapsedSeconds = 0
+        }
+    }
 
     LaunchedEffect(uiState.errorMessage) {
         val msg = uiState.errorMessage
@@ -196,7 +216,7 @@ fun DictationScreen(
                 strings = strings,
                 uiLanguage = uiLanguage,
                 onToggleLanguage = onToggleLanguage,
-                onOpenInfo = { showInfoSheet = true },
+                onOpenSettings = { showSettingsSheet = true },
             )
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -208,7 +228,7 @@ fun DictationScreen(
                 onSelectTab = onSelectTab,
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(16.dp))
 
             if (activeTab == AppTab.HISTORY) {
                 HistoryView(
@@ -246,17 +266,18 @@ fun DictationScreen(
                     },
                     modifier = Modifier.weight(1f),
                 )
-                Spacer(modifier = Modifier.height(8.dp))
+                Spacer(modifier = Modifier.height(12.dp))
             } else {
                 StatusAndModeStrip(
                     uiState = uiState,
                     strings = strings,
+                    elapsedSeconds = elapsedSeconds,
                     onToggleMode = onToggleMode,
                     onImportAudio = onImportAudio,
                 )
 
                 if (isTranscribingFile) {
-                    Spacer(modifier = Modifier.height(10.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     FileProgressBanner(
                         fileName = uiState.activeFileName.orEmpty(),
                         progress = uiState.fileProgress,
@@ -320,12 +341,14 @@ fun DictationScreen(
                                     }
                                 },
                                 onExportTxt = {
-                                    val title = uiState.committedText.lineSequence().firstOrNull { it.isNotBlank() }?.take(30) ?: "transcript"
+                                    val title = uiState.committedText.lineSequence()
+                                        .firstOrNull { it.isNotBlank() }?.take(30) ?: "transcript"
                                     onExportTxt(title, uiState.committedText.trim())
                                 },
                                 onExportSrt = {
                                     val srt = uiState.lastSrtContent ?: return@TranscriptCanvas
-                                    val title = uiState.committedText.lineSequence().firstOrNull { it.isNotBlank() }?.take(30) ?: "subtitles"
+                                    val title = uiState.committedText.lineSequence()
+                                        .firstOrNull { it.isNotBlank() }?.take(30) ?: "subtitles"
                                     onExportSrt(title, srt)
                                 },
                                 onClearWithUndo = {
@@ -348,7 +371,7 @@ fun DictationScreen(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
 
                 BottomControlDock(
                     strings = strings,
@@ -389,17 +412,18 @@ fun DictationScreen(
                     },
                 )
 
-                Spacer(modifier = Modifier.height(14.dp))
+                Spacer(modifier = Modifier.height(16.dp))
             }
         }
     }
 
-    if (showInfoSheet) {
+    if (showSettingsSheet) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
         ModalBottomSheet(
-            onDismissRequest = { showInfoSheet = false },
+            onDismissRequest = { showSettingsSheet = false },
             sheetState = sheetState,
             containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         ) {
             SettingsAndModelSheet(
                 strings = strings,
@@ -414,7 +438,7 @@ fun DictationScreen(
                         snackbarHostState.showSnackbar(strings.polishedToast, duration = SnackbarDuration.Short)
                     }
                 },
-                onClose = { showInfoSheet = false },
+                onClose = { showSettingsSheet = false },
             )
         }
     }
@@ -425,7 +449,7 @@ private fun TopHeaderBar(
     strings: AppStrings,
     uiLanguage: UiLanguage,
     onToggleLanguage: (UiLanguage) -> Unit,
-    onOpenInfo: () -> Unit,
+    onOpenSettings: () -> Unit,
 ) {
     Row(
         modifier = Modifier
@@ -450,22 +474,69 @@ private fun TopHeaderBar(
             )
         }
 
-        Spacer(modifier = Modifier.width(8.dp))
+        Spacer(modifier = Modifier.width(12.dp))
 
-        LanguageTogglePill(
+        LanguageToggle(
             selected = uiLanguage,
             onSelect = onToggleLanguage,
         )
 
-        Spacer(modifier = Modifier.width(2.dp))
+        Spacer(modifier = Modifier.width(4.dp))
 
-        IconButton(onClick = onOpenInfo) {
+        IconButton(
+            onClick = onOpenSettings,
+            modifier = Modifier.size(40.dp),
+        ) {
             Icon(
-                imageVector = Icons.Rounded.Settings,
+                imageVector = Icons.Outlined.Settings,
                 contentDescription = strings.modelInfoTitle,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(20.dp),
             )
         }
+    }
+}
+
+@Composable
+private fun LanguageToggle(
+    selected: UiLanguage,
+    onSelect: (UiLanguage) -> Unit,
+) {
+    // Nested radius: 10 outer - 2 padding = 8 inner.
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        Row(modifier = Modifier.padding(2.dp)) {
+            LangSegment("EN", selected == UiLanguage.ENGLISH) { onSelect(UiLanguage.ENGLISH) }
+            LangSegment("অ", selected == UiLanguage.ASSAMESE) { onSelect(UiLanguage.ASSAMESE) }
+        }
+    }
+}
+
+@Composable
+private fun LangSegment(
+    label: String,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
+        modifier = Modifier
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                fontSize = 13.sp,
+            ),
+            color = if (isSelected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -476,13 +547,14 @@ private fun TabStrip(
     historyCount: Int,
     onSelectTab: (AppTab) -> Unit,
 ) {
+    // Nested radius: 12 outer - 4 padding = 8 inner.
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(modifier = Modifier.padding(3.dp)) {
+        Row(modifier = Modifier.padding(4.dp)) {
             TabSegment(
                 label = strings.tabDictate,
                 isSelected = activeTab == AppTab.DICTATE,
@@ -507,81 +579,30 @@ private fun TabSegment(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(11.dp),
+        shape = RoundedCornerShape(8.dp),
         color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-        shadowElevation = if (isSelected) 1.dp else 0.dp,
+        border = if (isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.outline) else null,
         modifier = modifier
-            .clip(RoundedCornerShape(11.dp))
+            .height(36.dp)
+            .clip(RoundedCornerShape(8.dp))
             .clickable(onClick = onClick),
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp),
-        )
-    }
-}
-
-@Composable
-private fun LanguageTogglePill(
-    selected: UiLanguage,
-    onSelect: (UiLanguage) -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-    ) {
-        Row(modifier = Modifier.padding(3.dp)) {
-            LangSegment(
-                label = "EN",
-                isSelected = selected == UiLanguage.ENGLISH,
-                onClick = { onSelect(UiLanguage.ENGLISH) },
-            )
-            LangSegment(
-                label = "অ",
-                isSelected = selected == UiLanguage.ASSAMESE,
-                onClick = { onSelect(UiLanguage.ASSAMESE) },
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(
+                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                    fontFeatureSettings = "tnum",
+                ),
+                color = if (isSelected) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
         }
-    }
-}
-
-@Composable
-private fun LangSegment(
-    label: String,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-) {
-    Surface(
-        shape = RoundedCornerShape(999.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent,
-        shadowElevation = if (isSelected) 1.dp else 0.dp,
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelLarge.copy(
-                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-            ),
-            color = if (isSelected) {
-                MaterialTheme.colorScheme.onSurface
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-        )
     }
 }
 
@@ -589,18 +610,23 @@ private fun LangSegment(
 private fun StatusAndModeStrip(
     uiState: SpeechUiState,
     strings: AppStrings,
+    elapsedSeconds: Int,
     onToggleMode: (DecodingMode) -> Unit,
     onImportAudio: () -> Unit,
 ) {
-    val (statusText, dotColor) = when (uiState.phase) {
+    val (statusLabel, dotColor) = when (uiState.phase) {
         EnginePhase.INITIALIZING, EnginePhase.EXTRACTING ->
             strings.statusPreparing to MaterialTheme.colorScheme.tertiary
         EnginePhase.LOADING ->
             strings.statusLoadingModel to MaterialTheme.colorScheme.tertiary
         EnginePhase.READY ->
-            strings.statusReady to MaterialTheme.colorScheme.primary
-        EnginePhase.LISTENING ->
-            strings.statusListening to MaterialTheme.colorScheme.secondary
+            "${strings.statusReady} · ${strings.offlineBadge}" to MaterialTheme.colorScheme.primary
+        EnginePhase.LISTENING -> {
+            val mins = elapsedSeconds / 60
+            val secs = elapsedSeconds % 60
+            val timeStr = String.format(Locale.US, "%d:%02d", mins, secs)
+            "${strings.statusListening} · $timeStr" to MaterialTheme.colorScheme.secondary
+        }
         EnginePhase.FINALIZING ->
             strings.statusFinalizing to MaterialTheme.colorScheme.tertiary
         EnginePhase.TRANSCRIBING_FILE ->
@@ -613,7 +639,9 @@ private fun StatusAndModeStrip(
     val isFast = uiState.decodingMode == DecodingMode.FAST
 
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(32.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -627,126 +655,87 @@ private fun StatusAndModeStrip(
                     .clip(CircleShape)
                     .background(dotColor),
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = statusText,
+                text = statusLabel,
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            Spacer(modifier = Modifier.width(6.dp))
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.OfflinePin,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(11.dp),
-                    )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = strings.offlineBadge,
-                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 11.sp),
-                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
         }
 
-        Spacer(modifier = Modifier.width(6.dp))
+        Spacer(modifier = Modifier.width(8.dp))
 
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(enabled = isReady, onClick = onImportAudio),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.AudioFile,
-                        contentDescription = strings.importAudio,
-                        tint = if (isReady) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                        },
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = strings.importAudio,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isReady) {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
-                        },
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
+            QuietActionChip(
+                icon = Icons.Outlined.AudioFile,
+                label = strings.importAudio,
+                enabled = isReady,
+                highlighted = false,
+                onClick = onImportAudio,
+            )
+            QuietActionChip(
+                icon = Icons.Outlined.Speed,
+                label = if (isFast) strings.modeFast else strings.modeAccurate,
+                enabled = isReady,
+                highlighted = isFast,
+                onClick = { onToggleMode(if (isFast) DecodingMode.ACCURATE else DecodingMode.FAST) },
+            )
+        }
+    }
+}
 
-            Surface(
-                shape = RoundedCornerShape(999.dp),
-                color = if (isFast) {
-                    MaterialTheme.colorScheme.secondaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant
-                },
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                modifier = Modifier
-                    .clip(RoundedCornerShape(999.dp))
-                    .clickable(enabled = isReady) {
-                        onToggleMode(if (isFast) DecodingMode.ACCURATE else DecodingMode.FAST)
-                    },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Speed,
-                        contentDescription = null,
-                        tint = if (isFast) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        modifier = Modifier.size(14.dp),
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = if (isFast) strings.modeFast else strings.modeAccurate,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (isFast) {
-                            MaterialTheme.colorScheme.onSecondaryContainer
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        softWrap = false,
-                    )
-                }
-            }
+@Composable
+private fun QuietActionChip(
+    icon: ImageVector,
+    label: String,
+    enabled: Boolean,
+    highlighted: Boolean,
+    onClick: () -> Unit,
+) {
+    val bg = when {
+        highlighted -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val fg = when {
+        !enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+        highlighted -> MaterialTheme.colorScheme.onPrimaryContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = bg,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (highlighted) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline,
+        ),
+        modifier = Modifier
+            .height(32.dp)
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = fg,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium,
+                color = fg,
+                maxLines = 1,
+                softWrap = false,
+            )
         }
     }
 }
@@ -759,12 +748,12 @@ private fun FileProgressBanner(
     onCancel: () -> Unit,
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -782,17 +771,22 @@ private fun FileProgressBanner(
                     onClick = onCancel,
                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 ) {
-                    Text(cancelLabel, style = MaterialTheme.typography.labelMedium)
+                    Text(
+                        text = cancelLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                 }
             }
+            Spacer(modifier = Modifier.height(4.dp))
             LinearProgressIndicator(
                 progress = { progress.coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(RoundedCornerShape(999.dp)),
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(4.dp)),
                 color = MaterialTheme.colorScheme.primary,
-                trackColor = MaterialTheme.colorScheme.surface,
+                trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
         }
     }
@@ -818,19 +812,16 @@ private fun TranscriptCanvas(
     }
 
     val isActive = isListening || isTranscribingFile
-    val borderColor = if (isListening) {
-        MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f)
-    } else if (isTranscribingFile) {
-        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
-    } else {
-        MaterialTheme.colorScheme.outline
+    val borderColor = when {
+        isListening -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
+        isTranscribingFile -> MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+        else -> MaterialTheme.colorScheme.outline
     }
 
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(if (isActive) 1.5.dp else 1.dp, borderColor),
-        tonalElevation = 1.dp,
+        border = BorderStroke(1.dp, borderColor),
         modifier = Modifier.fillMaxSize(),
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -852,7 +843,7 @@ private fun TranscriptCanvas(
                         if (!uiState.hasAnyText) {
                             Text(
                                 text = if (isTranscribingFile) strings.transcribingFileHint else strings.livePlaceholder,
-                                style = MaterialTheme.typography.bodyLarge.copy(fontStyle = FontStyle.Italic),
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             )
                         } else {
@@ -862,12 +853,7 @@ private fun TranscriptCanvas(
                                 append(uiState.committedText)
                                 if (uiState.partialText.isNotEmpty()) {
                                     if (uiState.partialNeedsSpace) append(' ')
-                                    withStyle(
-                                        SpanStyle(
-                                            color = partialInk,
-                                            fontStyle = FontStyle.Italic,
-                                        )
-                                    ) {
+                                    withStyle(SpanStyle(color = partialInk)) {
                                         append(uiState.partialText)
                                     }
                                 }
@@ -895,11 +881,12 @@ private fun TranscriptCanvas(
             }
 
             if (uiState.hasAnyText || isActive) {
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 16.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
+                        .height(48.dp)
+                        .padding(start = 16.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
@@ -908,14 +895,11 @@ private fun TranscriptCanvas(
                         if (trimmed.isEmpty()) 0 else trimmed.split(Regex("\\s+")).size
                     }
                     Text(
-                        text = if (isListening) {
-                            strings.recordingActiveHint
-                        } else if (isTranscribingFile) {
-                            strings.transcribingFileHint
-                        } else if (wc > 0) {
-                            strings.wordCount(wc)
-                        } else {
-                            strings.editHint
+                        text = when {
+                            isListening -> strings.recordingActiveHint
+                            isTranscribingFile -> strings.transcribingFileHint
+                            wc > 0 -> strings.wordCount(wc)
+                            else -> strings.editHint
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -925,57 +909,36 @@ private fun TranscriptCanvas(
                     )
                     if (!isActive && uiState.committedText.isNotBlank()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = onSave,
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.BookmarkAdd,
-                                    contentDescription = strings.save,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
-                            IconButton(
-                                onClick = onExportTxt,
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = strings.exportTxt,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
+                            FooterIconAction(Icons.Outlined.BookmarkAdd, strings.save, onSave)
+                            FooterIconAction(Icons.Outlined.Description, strings.exportTxt, onExportTxt)
                             if (!uiState.lastSrtContent.isNullOrBlank()) {
-                                IconButton(
-                                    onClick = onExportSrt,
-                                    modifier = Modifier.size(36.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Subtitles,
-                                        contentDescription = strings.exportSrt,
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(19.dp),
-                                    )
-                                }
+                                FooterIconAction(Icons.Outlined.Subtitles, strings.exportSrt, onExportSrt)
                             }
-                            IconButton(
-                                onClick = onClearWithUndo,
-                                modifier = Modifier.size(36.dp),
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.DeleteOutline,
-                                    contentDescription = strings.clear,
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(19.dp),
-                                )
-                            }
+                            FooterIconAction(Icons.Outlined.DeleteOutline, strings.clear, onClearWithUndo)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FooterIconAction(
+    icon: ImageVector,
+    contentDescription: String,
+    onClick: () -> Unit,
+) {
+    IconButton(
+        onClick = onClick,
+        modifier = Modifier.size(40.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = contentDescription,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -988,25 +951,26 @@ private fun EmptyTranscriptHint(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(vertical = 20.dp, horizontal = 8.dp),
+            .padding(vertical = 24.dp, horizontal = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Surface(
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.size(56.dp),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Text(
                     text = "অ",
-                    fontSize = 28.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
             text = strings.tapToSpeakTitle,
@@ -1015,7 +979,7 @@ private fun EmptyTranscriptHint(
             textAlign = TextAlign.Center,
         )
 
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(4.dp))
 
         Text(
             text = strings.tapToSpeakHint,
@@ -1024,15 +988,15 @@ private fun EmptyTranscriptHint(
             textAlign = TextAlign.Center,
         )
 
-        Spacer(modifier = Modifier.height(22.dp))
+        Spacer(modifier = Modifier.height(24.dp))
 
         Text(
             text = strings.trySayingLabel,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
@@ -1044,18 +1008,50 @@ private fun EmptyTranscriptHint(
                 strings.samplePhrase3,
             ).forEach { phrase ->
                 Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                    shape = RoundedCornerShape(10.dp),
+                    color = MaterialTheme.colorScheme.background,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 ) {
                     Text(
                         text = phrase,
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                     )
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun SignalWaveform(
+    level: Float,
+    active: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    // 5 symmetrical bars strictly driven by live mic RMS (static 4dp dots when idle).
+    val weights = listOf(0.45f, 0.78f, 1.0f, 0.78f, 0.45f)
+    Row(
+        modifier = modifier.height(16.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        weights.forEach { w ->
+            val targetDp = if (active) (4f + level * w * 12f).coerceIn(4f, 16f) else 4f
+            val h by animateDpAsState(
+                targetValue = targetDp.dp,
+                animationSpec = tween(durationMillis = 120, easing = EaseOut),
+                label = "waveBar",
+            )
+            Box(
+                modifier = Modifier
+                    .width(3.dp)
+                    .height(h)
+                    .clip(RoundedCornerShape(2.dp))
+                    .background(if (active) color else color.copy(alpha = 0.25f)),
+            )
         }
     }
 }
@@ -1074,22 +1070,16 @@ private fun BottomControlDock(
     onCopyClick: () -> Unit,
     onShareClick: () -> Unit,
 ) {
-    val ringScale by animateFloatAsState(
-        targetValue = if (isListening) 1f + (audioLevel * 0.42f) else 1f,
-        animationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = Spring.StiffnessMediumLow,
-        ),
-        label = "micRingScale",
-    )
-    val ringAlpha by animateFloatAsState(
-        targetValue = if (isListening) (0.16f + audioLevel * 0.28f) else 0f,
-        animationSpec = tween(durationMillis = 120),
-        label = "micRingAlpha",
+    val interaction = remember { MutableInteractionSource() }
+    val pressed by interaction.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (pressed) 0.96f else 1f,
+        animationSpec = tween(durationMillis = 120, easing = EaseOut),
+        label = "micPressScale",
     )
     val cornerDp by animateDpAsState(
-        targetValue = if (isListening) 26.dp else 40.dp,
-        animationSpec = spring(stiffness = Spring.StiffnessMedium),
+        targetValue = if (isListening) 24.dp else 36.dp,
+        animationSpec = tween(durationMillis = 180, easing = EaseOut),
         label = "micCorner",
     )
 
@@ -1106,75 +1096,70 @@ private fun BottomControlDock(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             SecondaryDockAction(
-                icon = Icons.Rounded.ContentCopy,
+                icon = Icons.Outlined.ContentCopy,
                 label = strings.copy,
                 enabled = hasText && !isListening && !isTranscribingFile,
                 onClick = onCopyClick,
             )
 
-            Box(
-                modifier = Modifier.size(100.dp),
-                contentAlignment = Alignment.Center,
+            Surface(
+                shape = RoundedCornerShape(cornerDp),
+                color = when {
+                    isListening -> MaterialTheme.colorScheme.secondary
+                    canTapMic -> MaterialTheme.colorScheme.primary
+                    else -> MaterialTheme.colorScheme.surfaceVariant
+                },
+                modifier = Modifier
+                    .size(72.dp)
+                    .scale(pressScale)
+                    .clip(RoundedCornerShape(cornerDp))
+                    .clickable(
+                        enabled = canTapMic,
+                        interactionSource = interaction,
+                        indication = null,
+                        onClick = onMicClick,
+                    ),
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(82.dp)
-                        .scale(ringScale)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondary.copy(alpha = ringAlpha)),
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(cornerDp),
-                    color = when {
-                        isListening -> MaterialTheme.colorScheme.secondary
-                        canTapMic -> MaterialTheme.colorScheme.primary
-                        else -> MaterialTheme.colorScheme.surfaceVariant
-                    },
-                    shadowElevation = if (canTapMic) 4.dp else 0.dp,
-                    modifier = Modifier
-                        .size(74.dp)
-                        .clip(RoundedCornerShape(cornerDp))
-                        .clickable(enabled = canTapMic, onClick = onMicClick),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        AnimatedContent(
-                            targetState = Pair(isListening, isSpinner),
-                            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-                            label = "micIcon",
-                        ) { (listening, spinner) ->
-                            when {
-                                spinner -> {
-                                    CircularProgressIndicator(
-                                        color = if (isFinalizing) {
-                                            MaterialTheme.colorScheme.onSecondary
-                                        } else {
-                                            MaterialTheme.colorScheme.primary
-                                        },
-                                        strokeWidth = 3.dp,
-                                        modifier = Modifier.size(28.dp),
-                                    )
-                                }
-                                listening -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Stop,
-                                        contentDescription = strings.stopListening,
-                                        tint = MaterialTheme.colorScheme.onSecondary,
-                                        modifier = Modifier.size(34.dp),
-                                    )
-                                }
-                                else -> {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Mic,
-                                        contentDescription = strings.startListening,
-                                        tint = if (canTapMic) {
-                                            MaterialTheme.colorScheme.onPrimary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        modifier = Modifier.size(34.dp),
-                                    )
-                                }
+                Box(contentAlignment = Alignment.Center) {
+                    AnimatedContent(
+                        targetState = Pair(isListening, isSpinner),
+                        transitionSpec = {
+                            fadeIn(tween(140, easing = EaseOut)) togetherWith
+                                fadeOut(tween(140, easing = EaseOut))
+                        },
+                        label = "micIcon",
+                    ) { (listening, spinner) ->
+                        when {
+                            spinner -> {
+                                CircularProgressIndicator(
+                                    color = if (isFinalizing) {
+                                        MaterialTheme.colorScheme.onSecondary
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    },
+                                    strokeWidth = 2.5.dp,
+                                    modifier = Modifier.size(24.dp),
+                                )
+                            }
+                            listening -> {
+                                Icon(
+                                    imageVector = Icons.Rounded.Stop,
+                                    contentDescription = strings.stopListening,
+                                    tint = MaterialTheme.colorScheme.onSecondary,
+                                    modifier = Modifier.size(30.dp),
+                                )
+                            }
+                            else -> {
+                                Icon(
+                                    imageVector = Icons.Outlined.Mic,
+                                    contentDescription = strings.startListening,
+                                    tint = if (canTapMic) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(28.dp),
+                                )
                             }
                         }
                     }
@@ -1182,38 +1167,47 @@ private fun BottomControlDock(
             }
 
             SecondaryDockAction(
-                icon = Icons.Rounded.Share,
+                icon = Icons.Outlined.Share,
                 label = strings.share,
                 enabled = hasText && !isListening && !isTranscribingFile,
                 onClick = onShareClick,
             )
         }
 
-        Spacer(modifier = Modifier.height(2.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        Text(
-            text = if (isListening) strings.stopListening else strings.startListening,
-            style = MaterialTheme.typography.labelMedium,
-            color = if (isListening) {
-                MaterialTheme.colorScheme.secondary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-        )
+        if (isListening) {
+            SignalWaveform(
+                level = audioLevel,
+                active = true,
+                color = MaterialTheme.colorScheme.secondary,
+            )
+        } else {
+            Text(
+                text = strings.startListening,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 
 @Composable
 private fun SecondaryDockAction(
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     label: String,
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
+    val fg = if (enabled) {
+        MaterialTheme.colorScheme.onSurface
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+    }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Surface(
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
+            color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .size(48.dp)
@@ -1224,12 +1218,8 @@ private fun SecondaryDockAction(
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (enabled) {
-                        MaterialTheme.colorScheme.onSurface
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
-                    },
-                    modifier = Modifier.size(21.dp),
+                    tint = fg,
+                    modifier = Modifier.size(20.dp),
                 )
             }
         }
@@ -1253,13 +1243,13 @@ private fun ExtractingCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(28.dp),
+            modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -1280,8 +1270,8 @@ private fun ExtractingCard(
                 progress = { progress.coerceIn(0f, 1f) },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(6.dp)
-                    .clip(RoundedCornerShape(999.dp)),
+                    .height(4.dp)
+                    .clip(RoundedCornerShape(4.dp)),
                 color = MaterialTheme.colorScheme.primary,
                 trackColor = MaterialTheme.colorScheme.surfaceVariant,
             )
@@ -1301,19 +1291,19 @@ private fun LoadingModelCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(28.dp),
+            modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             CircularProgressIndicator(
                 color = MaterialTheme.colorScheme.primary,
-                strokeWidth = 3.dp,
-                modifier = Modifier.size(36.dp),
+                strokeWidth = 2.5.dp,
+                modifier = Modifier.size(32.dp),
             )
             Spacer(modifier = Modifier.height(16.dp))
             Text(
@@ -1334,13 +1324,13 @@ private fun ErrorCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.5f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.45f)),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(28.dp),
+            modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
@@ -1357,13 +1347,14 @@ private fun ErrorCard(
                     textAlign = TextAlign.Center,
                 )
             }
-            Spacer(modifier = Modifier.height(18.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             Button(
                 onClick = onRetry,
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             ) {
-                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(strings.retry)
             }
         }
@@ -1379,26 +1370,27 @@ private fun PermissionCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(24.dp),
+        shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(
-            modifier = Modifier.padding(28.dp),
+            modifier = Modifier.padding(24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.secondaryContainer,
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.size(56.dp),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Rounded.MicOff,
+                        imageVector = Icons.Outlined.MicOff,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(28.dp),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(24.dp),
                     )
                 }
             }
@@ -1419,6 +1411,7 @@ private fun PermissionCard(
             Spacer(modifier = Modifier.height(20.dp))
             Button(
                 onClick = if (permanentlyDenied) onOpenSettings else onGrant,
+                shape = RoundedCornerShape(10.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             ) {
                 Text(if (permanentlyDenied) strings.openSettings else strings.grantPermission)
@@ -1444,106 +1437,104 @@ private fun SettingsAndModelSheet(
             .fillMaxWidth()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 24.dp)
-            .padding(bottom = 28.dp),
+            .padding(bottom = 24.dp),
     ) {
         Text(
             text = strings.modelInfoTitle,
             style = MaterialTheme.typography.titleLarge,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
             text = strings.polishSectionTitle,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Spacer(modifier = Modifier.height(6.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        SwitchRow(
-            label = strings.polishNormalizeRa,
-            checked = polish.normalizeRa,
-            onCheckedChange = { onUpdatePolish(polish.copy(normalizeRa = it)) },
-        )
-        SwitchRow(
-            label = strings.polishUseDari,
-            checked = polish.useDari,
-            onCheckedChange = { onUpdatePolish(polish.copy(useDari = it)) },
-        )
-        SwitchRow(
-            label = strings.polishPunctuation,
-            checked = polish.fixPunctuationSpacing,
-            onCheckedChange = { onUpdatePolish(polish.copy(fixPunctuationSpacing = it)) },
-        )
-        SwitchRow(
-            label = strings.autoSaveLabel,
-            checked = autoSave,
-            onCheckedChange = onToggleAutoSave,
-        )
+        SwitchRow(strings.polishNormalizeRa, polish.normalizeRa) {
+            onUpdatePolish(polish.copy(normalizeRa = it))
+        }
+        SwitchRow(strings.polishUseDari, polish.useDari) {
+            onUpdatePolish(polish.copy(useDari = it))
+        }
+        SwitchRow(strings.polishPunctuation, polish.fixPunctuationSpacing) {
+            onUpdatePolish(polish.copy(fixPunctuationSpacing = it))
+        }
+        SwitchRow(strings.autoSaveLabel, autoSave, onToggleAutoSave)
 
         Spacer(modifier = Modifier.height(8.dp))
         Text(
             text = strings.polishNumeralsLabel,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(modifier = Modifier.height(6.dp))
-        Row(
+        Spacer(modifier = Modifier.height(8.dp))
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            listOf(
-                NumeralStyle.KEEP to strings.numeralKeep,
-                NumeralStyle.ASSAMESE to strings.numeralAssamese,
-                NumeralStyle.ASCII to strings.numeralAscii,
-            ).forEach { (style, label) ->
-                val selected = polish.numeralStyle == style
-                Surface(
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline),
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable { onUpdatePolish(polish.copy(numeralStyle = style)) },
-                ) {
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
-                        textAlign = TextAlign.Center,
-                        modifier = Modifier.padding(vertical = 8.dp),
-                    )
+            Row(modifier = Modifier.padding(2.dp)) {
+                listOf(
+                    NumeralStyle.KEEP to strings.numeralKeep,
+                    NumeralStyle.ASSAMESE to strings.numeralAssamese,
+                    NumeralStyle.ASCII to strings.numeralAscii,
+                ).forEach { (style, label) ->
+                    val selected = polish.numeralStyle == style
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onUpdatePolish(polish.copy(numeralStyle = style)) },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                ),
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
                 }
             }
         }
 
         if (uiState.committedText.isNotBlank() && uiState.phase == EnginePhase.READY) {
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             OutlinedButton(
                 onClick = onPolishNow,
+                shape = RoundedCornerShape(10.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                 modifier = Modifier.fillMaxWidth(),
             ) {
-                Icon(Icons.Rounded.AutoFixHigh, contentDescription = null, modifier = Modifier.size(16.dp))
-                Spacer(modifier = Modifier.width(6.dp))
+                Icon(Icons.Outlined.AutoFixHigh, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(strings.polishNow)
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         Text(
             text = strings.modeLabel,
             style = MaterialTheme.typography.titleMedium,
             color = MaterialTheme.colorScheme.onSurface,
         )
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ModeChoiceCard(
                 title = strings.modeAccurate,
@@ -1561,15 +1552,15 @@ private fun SettingsAndModelSheet(
             )
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         KeyboardSetupSection(strings = strings)
 
-        Spacer(modifier = Modifier.height(16.dp))
+        Spacer(modifier = Modifier.height(20.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         InfoRow(strings.modelPackLabel, ModelExtractor.ASR_PACK_NAME)
         InfoRow(strings.modelLangLabel, strings.modelLangValue)
@@ -1581,23 +1572,18 @@ private fun SettingsAndModelSheet(
 
         Spacer(modifier = Modifier.height(12.dp))
 
-        Surface(
-            shape = RoundedCornerShape(14.dp),
-            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
-            modifier = Modifier.fillMaxWidth(),
-        ) {
-            Text(
-                text = strings.modelPrivacyNote,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.padding(14.dp),
-            )
-        }
+        Text(
+            text = strings.modelPrivacyNote,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
 
-        Spacer(modifier = Modifier.height(14.dp))
+        Spacer(modifier = Modifier.height(16.dp))
 
         OutlinedButton(
             onClick = onClose,
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(strings.close)
@@ -1624,28 +1610,29 @@ private fun KeyboardSetupSection(strings: AppStrings) {
         style = MaterialTheme.typography.bodyMedium,
         color = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
     )
-    Spacer(modifier = Modifier.height(10.dp))
+    Spacer(modifier = Modifier.height(12.dp))
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         OutlinedButton(
-            onClick = {
-                context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
-            },
+            onClick = { context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)) },
+            shape = RoundedCornerShape(10.dp),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Icon(Icons.Rounded.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp))
-            Spacer(modifier = Modifier.width(5.dp))
+            Icon(Icons.Outlined.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(8.dp))
             Text(strings.enableKeyboard, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         Button(
             onClick = { imm.showInputMethodPicker() },
             enabled = isEnabled,
+            shape = RoundedCornerShape(10.dp),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
             modifier = Modifier.weight(1f),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(strings.chooseKeyboard, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
@@ -1696,7 +1683,7 @@ private fun InfoRow(label: String, value: String) {
         Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
-            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+            style = MaterialTheme.typography.labelMedium.copy(fontSize = 13.sp),
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
@@ -1711,20 +1698,20 @@ private fun ModeChoiceCard(
     modifier: Modifier = Modifier,
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (selected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
         border = BorderStroke(
-            width = if (selected) 1.5.dp else 1.dp,
+            width = 1.dp,
             color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
         ),
         modifier = modifier
-            .clip(RoundedCornerShape(16.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick),
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.labelLarge,
                 color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface,
             )
             Spacer(modifier = Modifier.height(4.dp))

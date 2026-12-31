@@ -25,7 +25,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="KothaLipi"
-            android:textColor="#6AB89A"
+            android:textColor="#74BFA2"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -37,7 +37,7 @@
             android:ellipsize="end"
             android:maxLines="2"
             android:text="Tap the mic and speak Assamese"
-            android:textColor="#F3F0EB"
+            android:textColor="#EDE8DF"
             android:textSize="13sp" />
     </LinearLayout>
 

@@ -1,16 +1,16 @@
 <resources>
-    <color name="ic_launcher_bg">#1F5A45</color>
-    <color name="surface_ivory">#FAF8F5</color>
-    <color name="surface_charcoal">#141614</color>
+    <color name="ic_launcher_bg">#1E5B45</color>
+    <color name="surface_ivory">#F7F4EE</color>
+    <color name="surface_charcoal">#151412</color>
 
-    <!-- IME Light palette -->
-    <color name="ime_bg">#F1ECE4</color>
-    <color name="ime_key_bg">#FFFFFF</color>
-    <color name="ime_key_stroke">#E2DAD0</color>
-    <color name="ime_ink">#1C1B19</color>
-    <color name="ime_ink_muted">#5D5952</color>
-    <color name="ime_mic_ready">#1F5A45</color>
-    <color name="ime_mic_active">#B3263A</color>
-    <color name="ime_mic_icon">#FFFFFF</color>
-    <color name="ime_accent">#1F5A45</color>
+    <!-- IME Light palette (warm paper neutral ramp) -->
+    <color name="ime_bg">#EEE9DF</color>
+    <color name="ime_key_bg">#FDFBF7</color>
+    <color name="ime_key_stroke">#171F1B16</color>
+    <color name="ime_ink">#1F1B16</color>
+    <color name="ime_ink_muted">#5E554A</color>
+    <color name="ime_mic_ready">#1E5B45</color>
+    <color name="ime_mic_active">#B43242</color>
+    <color name="ime_mic_icon">#FDFBF7</color>
+    <color name="ime_accent">#1E5B45</color>
 </resources>

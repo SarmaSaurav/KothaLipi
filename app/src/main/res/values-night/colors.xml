@@ -1,12 +1,12 @@
 <resources>
-    <!-- IME Dark palette -->
-    <color name="ime_bg">#141614</color>
-    <color name="ime_key_bg">#222622</color>
-    <color name="ime_key_stroke">#343A34</color>
-    <color name="ime_ink">#F3F0EB</color>
-    <color name="ime_ink_muted">#B2ACA3</color>
-    <color name="ime_mic_ready">#6AB89A</color>
-    <color name="ime_mic_active">#FF8A98</color>
-    <color name="ime_mic_icon">#141614</color>
-    <color name="ime_accent">#6AB89A</color>
+    <!-- IME Dark palette (warm graphite neutral ramp) -->
+    <color name="ime_bg">#151412</color>
+    <color name="ime_key_bg">#252421</color>
+    <color name="ime_key_stroke">#1AEDE8DF</color>
+    <color name="ime_ink">#EDE8DF</color>
+    <color name="ime_ink_muted">#A7A095</color>
+    <color name="ime_mic_ready">#74BFA2</color>
+    <color name="ime_mic_active">#E06E7C</color>
+    <color name="ime_mic_icon">#0E261D</color>
+    <color name="ime_accent">#74BFA2</color>
 </resources>
