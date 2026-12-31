@@ -1,0 +1,12 @@
+<resources>
+    <!-- IME Dark palette -->
+    <color name="ime_bg">#141614</color>
+    <color name="ime_key_bg">#222622</color>
+    <color name="ime_key_stroke">#343A34</color>
+    <color name="ime_ink">#F3F0EB</color>
+    <color name="ime_ink_muted">#B2ACA3</color>
+    <color name="ime_mic_ready">#6AB89A</color>
+    <color name="ime_mic_active">#FF8A98</color>
+    <color name="ime_mic_icon">#141614</color>
+    <color name="ime_accent">#6AB89A</color>
+</resources>

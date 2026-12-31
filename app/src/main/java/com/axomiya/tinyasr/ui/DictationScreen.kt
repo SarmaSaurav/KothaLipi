@@ -41,7 +41,12 @@ import androidx.compose.material.icons.rounded.AutoFixHigh
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import android.content.Intent
+import android.provider.Settings
+import android.view.inputmethod.InputMethodManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.MicOff
 import androidx.compose.material.icons.rounded.OfflinePin
@@ -1553,6 +1558,12 @@ private fun SettingsAndModelSheet(
 
         Spacer(modifier = Modifier.height(16.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Spacer(modifier = Modifier.height(14.dp))
+
+        KeyboardSetupSection(strings = strings)
+
+        Spacer(modifier = Modifier.height(16.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         Spacer(modifier = Modifier.height(12.dp))
 
         InfoRow(strings.modelPackLabel, ModelExtractor.ASR_PACK_NAME)
@@ -1585,6 +1596,53 @@ private fun SettingsAndModelSheet(
             modifier = Modifier.fillMaxWidth(),
         ) {
             Text(strings.close)
+        }
+    }
+}
+
+@Composable
+private fun KeyboardSetupSection(strings: AppStrings) {
+    val context = LocalContext.current
+    val imm = remember { context.getSystemService(InputMethodManager::class.java) }
+    val isEnabled = remember(context) {
+        imm.enabledInputMethodList.any { it.packageName == context.packageName }
+    }
+
+    Text(
+        text = strings.keyboardSectionTitle,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = if (isEnabled) strings.keyboardEnabledLabel else strings.keyboardNotEnabledLabel,
+        style = MaterialTheme.typography.bodyMedium,
+        color = if (isEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        OutlinedButton(
+            onClick = {
+                context.startActivity(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
+            },
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Icon(Icons.Rounded.Keyboard, contentDescription = null, modifier = Modifier.size(16.dp))
+            Spacer(modifier = Modifier.width(5.dp))
+            Text(strings.enableKeyboard, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        Button(
+            onClick = { imm.showInputMethodPicker() },
+            enabled = isEnabled,
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+            modifier = Modifier.weight(1f),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+        ) {
+            Text(strings.chooseKeyboard, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
     }
 }

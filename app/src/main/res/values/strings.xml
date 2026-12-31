@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">KothaLipi</string>
+    <string name="ime_subtype_assamese">Assamese (Voice)</string>
 </resources>

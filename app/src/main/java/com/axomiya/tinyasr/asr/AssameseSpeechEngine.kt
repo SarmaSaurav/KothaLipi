@@ -193,7 +193,7 @@ class AssameseSpeechEngine(private val appContext: Context) {
     }
 
     @SuppressLint("MissingPermission")
-    fun startListening() {
+    fun startListening(freshSession: Boolean = false) {
         if (_state.value.phase != EnginePhase.READY) return
         val ptr = modelsPtr
         if (ptr == 0L) return
@@ -201,11 +201,12 @@ class AssameseSpeechEngine(private val appContext: Context) {
 
         val mode = _state.value.decodingMode
         val polishOpts = _state.value.polishOptions
-        val baseText = _state.value.committedText
+        val baseText = if (freshSession) "" else _state.value.committedText
         val startMs = System.currentTimeMillis()
         _state.update {
             it.copy(
                 phase = EnginePhase.LISTENING,
+                committedText = baseText,
                 partialText = "",
                 partialNeedsSpace = false,
                 audioLevel = 0f,
@@ -303,7 +304,7 @@ class AssameseSpeechEngine(private val appContext: Context) {
                         audioLevel = 0f,
                         lastSource = TranscriptSource.MIC,
                         lastDurationMs = elapsedMs,
-                        completedSession = if (finalPolished.isNotBlank()) {
+                        completedSession = if (!freshSession && finalPolished.isNotBlank()) {
                             CompletedSessionEvent(
                                 text = finalPolished,
                                 source = TranscriptSource.MIC,

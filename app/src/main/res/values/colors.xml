@@ -2,4 +2,15 @@
     <color name="ic_launcher_bg">#1F5A45</color>
     <color name="surface_ivory">#FAF8F5</color>
     <color name="surface_charcoal">#141614</color>
+
+    <!-- IME Light palette -->
+    <color name="ime_bg">#F1ECE4</color>
+    <color name="ime_key_bg">#FFFFFF</color>
+    <color name="ime_key_stroke">#E2DAD0</color>
+    <color name="ime_ink">#1C1B19</color>
+    <color name="ime_ink_muted">#5D5952</color>
+    <color name="ime_mic_ready">#1F5A45</color>
+    <color name="ime_mic_active">#B3263A</color>
+    <color name="ime_mic_icon">#FFFFFF</color>
+    <color name="ime_accent">#1F5A45</color>
 </resources>
