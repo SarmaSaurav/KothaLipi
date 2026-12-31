@@ -1,0 +1,15 @@
+KothaLipi (কথালিপি) is a fast, privacy-first, 100% offline Assamese speech-to-text app powered by Telegram's open-source TinyASR engine.
+
+No internet permission. No accounts. No trackers. Your voice never leaves your phone.
+
+Key features:
+• Live Assamese dictation with real-time preview and pause refinement
+• Voice-note & audio file transcription (.opus, .ogg, .m4a, .mp3, .wav, .flac) via picker or Share sheet
+• Assamese voice keyboard (IME) for dictating directly inside messaging and note apps
+• Background recording foreground service with ongoing timer and Stop button
+• Quick Settings tile and home-screen widget for one-tap dictation
+• Local searchable transcript history with editing, Undo delete, and .txt / .srt subtitle export
+• Assamese script polish: normalize Bengali র to Assamese ৰ, clean danda (।) spacing, and choose numeral style (Keep / ০–৯ / 0–9)
+• Bilingual English & অসমীয়া interface
+• Accurate (beam=4) and Fast (beam=1, low-CPU) decoding modes
+• 16 KB page-size aligned native libraries with big-core CPU thread pinning

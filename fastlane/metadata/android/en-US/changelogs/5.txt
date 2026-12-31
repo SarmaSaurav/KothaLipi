@@ -1,0 +1,4 @@
+• Per-ABI release APKs (arm64-v8a, x86_64) plus universal APK
+• Release signing support and F-Droid reproducibility hardening
+• Linux native build script and pinned TinyASR source & model verification
+• Includes Assamese voice keyboard (IME), background recording, Quick Settings tile, widget, voice-note transcription, history & script polish

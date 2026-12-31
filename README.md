@@ -71,9 +71,16 @@ An offline, on-device **Assamese (`as`)** speech-to-text Android app built with 
     └── fetch_models.sh                  # Download & SHA-256 verify models (Unix)
 ```
 
+## Releases, Signing & F-Droid
+
+- **Privacy Policy:** [PRIVACY.md](PRIVACY.md)
+- **Per-ABI APKs:** `assembleRelease` outputs `arm64-v8a`, `x86_64`, and `universal` APKs with `dependenciesInfo` disabled for reproducible builds.
+- **Signing:** Copy `keystore.properties.example` to `keystore.properties` (gitignored) or set `KEYSTORE_PATH`, `KEYSTORE_PASSWORD`, `KEY_ALIAS`, `KEY_PASSWORD`. When unset, APKs remain cleanly unsigned for F-Droid.
+- **GitHub Releases:** Push a tag (`git tag v1.4.1 && git push origin v1.4.1`) to trigger [`.github/workflows/release.yml`](.github/workflows/release.yml) and attach signed APKs + `SHA256SUMS.txt`.
+- **F-Droid Prep:** Store metadata lives in `fastlane/metadata/android/` and a source-build recipe template is at [`fdroid/com.axomiya.tinyasr.yml`](fdroid/com.axomiya.tinyasr.yml).
+
 ## Planned Roadmap
 
-- **v1.3 (next):** Linux native build script, ABI splits, release signing, GitHub Releases & F-Droid submission
 - **v1.5:** Optional on-demand English pack + `tinylid` spoken language detection
 - **v2.0:** Accessibility & companion tools (on-device TTS read-back, optional offline translation)
 
