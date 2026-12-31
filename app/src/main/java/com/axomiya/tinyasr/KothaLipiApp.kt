@@ -42,6 +42,7 @@ class KothaLipiApp : Application() {
         }
         val initialPolish = PolishOptions(
             normalizeRa = prefs.getBoolean(KEY_POLISH_RA, true),
+            useDari = prefs.getBoolean(KEY_POLISH_DARI, true),
             fixPunctuationSpacing = prefs.getBoolean(KEY_POLISH_PUNCT, true),
             numeralStyle = NumeralStyle.entries.firstOrNull {
                 it.name == prefs.getString(KEY_NUMERAL_STYLE, NumeralStyle.KEEP.name)
@@ -105,6 +106,7 @@ class KothaLipiApp : Application() {
         const val KEY_UI_LANG = "ui_lang"
         const val KEY_MODE = "decoding_mode"
         const val KEY_POLISH_RA = "polish_normalize_ra"
+        const val KEY_POLISH_DARI = "polish_use_dari"
         const val KEY_POLISH_PUNCT = "polish_punctuation"
         const val KEY_NUMERAL_STYLE = "polish_numeral_style"
         const val KEY_AUTO_SAVE = "auto_save_history"

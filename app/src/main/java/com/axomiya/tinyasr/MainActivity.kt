@@ -170,6 +170,7 @@ class MainActivity : ComponentActivity() {
                         speechEngine.setPolishOptions(opts)
                         prefs.edit()
                             .putBoolean(KothaLipiApp.KEY_POLISH_RA, opts.normalizeRa)
+                            .putBoolean(KothaLipiApp.KEY_POLISH_DARI, opts.useDari)
                             .putBoolean(KothaLipiApp.KEY_POLISH_PUNCT, opts.fixPunctuationSpacing)
                             .putString(KothaLipiApp.KEY_NUMERAL_STYLE, opts.numeralStyle.name)
                             .apply()

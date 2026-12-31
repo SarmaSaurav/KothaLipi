@@ -1466,6 +1466,11 @@ private fun SettingsAndModelSheet(
             onCheckedChange = { onUpdatePolish(polish.copy(normalizeRa = it)) },
         )
         SwitchRow(
+            label = strings.polishUseDari,
+            checked = polish.useDari,
+            onCheckedChange = { onUpdatePolish(polish.copy(useDari = it)) },
+        )
+        SwitchRow(
             label = strings.polishPunctuation,
             checked = polish.fixPunctuationSpacing,
             onCheckedChange = { onUpdatePolish(polish.copy(fixPunctuationSpacing = it)) },

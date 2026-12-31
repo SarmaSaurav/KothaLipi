@@ -8,6 +8,7 @@ enum class NumeralStyle {
 
 data class PolishOptions(
     val normalizeRa: Boolean = true,
+    val useDari: Boolean = true,
     val fixPunctuationSpacing: Boolean = true,
     val numeralStyle: NumeralStyle = NumeralStyle.KEEP,
 )
@@ -16,6 +17,9 @@ data class PolishOptions(
  * Lightweight, deterministic Assamese orthography & punctuation polisher.
  *
  * - Converts Bengali RA (`র`, U+09B0) to Assamese RA (`ৰ`, U+09F0).
+ * - Converts sentence-ending periods (`.`) and single pipes (`|`) after Assamese words
+ *   into the Assamese dari/danda (`।`, U+0964), preserving ellipses (`...`), decimals
+ *   (`৩.৫`, `3.14`), and Latin filenames/URLs.
  * - Cleans spacing around danda (`।`, U+0964) and standard punctuation marks.
  * - Optionally converts digits between ASCII (`0-9`) and Assamese (`০-৯`).
  */
@@ -26,8 +30,13 @@ object AssameseTextPolisher {
     private const val ASSAMESE_ZERO = '\u09E6'
     private const val ASSAMESE_NINE = '\u09EF'
 
+    // Match single `.` or `|` after an Assamese/Bengali character when ending a sentence/clause.
+    // Preserves ellipses (`...`), decimals (`৩.৫`), and ASCII words/filenames (`file.ogg`).
+    private val PERIOD_AFTER_ASSAMESE = Regex("([\\u0980-\\u09FF])[ \\t]*\\.(?!\\.)(?=$|\\s|[\"'”’)\\]])")
+    private val PIPE_AFTER_ASSAMESE = Regex("([\\u0980-\\u09FF])[ \\t]*\\|(?!\\|)(?=$|\\s|[\"'”’)\\]])")
+
     private val SPACE_BEFORE_PUNCT = Regex("[ \\t]+([\\u0964,?!:;])")
-    private val MISSING_SPACE_AFTER_PUNCT = Regex("([\\u0964,?!;])([^\\s\\u0964,?!:;\"')\\]।])")
+    private val MISSING_SPACE_AFTER_PUNCT = Regex("([\\u0964,?!;])([^\\s\\u0964,?!:;\"')\\]])")
     private val MULTI_SPACES = Regex("[ \\t]{2,}")
 
     fun polish(input: String, options: PolishOptions = PolishOptions()): String {
@@ -36,6 +45,11 @@ object AssameseTextPolisher {
 
         if (options.normalizeRa) {
             text = text.replace(BENGALI_RA, ASSAMESE_RA)
+        }
+
+        if (options.useDari) {
+            text = PERIOD_AFTER_ASSAMESE.replace(text, "$1$DANDA")
+            text = PIPE_AFTER_ASSAMESE.replace(text, "$1$DANDA")
         }
 
         if (options.fixPunctuationSpacing) {
