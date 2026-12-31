@@ -34,6 +34,8 @@ object AssameseTextPolisher {
     // Preserves ellipses (`...`), decimals (`৩.৫`), and ASCII words/filenames (`file.ogg`).
     private val PERIOD_AFTER_ASSAMESE = Regex("([\\u0980-\\u09FF])[ \\t]*\\.(?!\\.)(?=$|\\s|[\"'”’)\\]])")
     private val PIPE_AFTER_ASSAMESE = Regex("([\\u0980-\\u09FF])[ \\t]*\\|(?!\\|)(?=$|\\s|[\"'”’)\\]])")
+    // TinyASR occasionally emits an orphan `.` after an existing `।` (e.g. "কৰিলোঁ। . আশা").
+    private val REDUNDANT_AFTER_DARI = Regex("\\u0964(?:[ \\t]*(?:\\.(?!\\.)|\\|(?!\\|)|\\u0964))+(?=$|\\s|[\"'”’)\\]])")
 
     private val SPACE_BEFORE_PUNCT = Regex("[ \\t]+([\\u0964,?!:;])")
     private val MISSING_SPACE_AFTER_PUNCT = Regex("([\\u0964,?!;])([^\\s\\u0964,?!:;\"')\\]])")
@@ -50,6 +52,7 @@ object AssameseTextPolisher {
         if (options.useDari) {
             text = PERIOD_AFTER_ASSAMESE.replace(text, "$1$DANDA")
             text = PIPE_AFTER_ASSAMESE.replace(text, "$1$DANDA")
+            text = REDUNDANT_AFTER_DARI.replace(text, "$DANDA")
         }
 
         if (options.fixPunctuationSpacing) {
