@@ -1,0 +1,4 @@
+• Redesigned app icon: Four-Bar Sound Dari + Assamese ক (using SIL OFL Noto Sans Bengali Bold)
+• Added Android 13+ Material You monochrome themed launcher icon
+• Sized cleanly inside the 66dp adaptive safe zone for circle, squircle, and rounded-square masks
+• Updated F-Droid store icon (512x512) and feature graphic (1024x500) to match
