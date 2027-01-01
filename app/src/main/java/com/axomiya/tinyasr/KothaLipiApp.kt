@@ -6,8 +6,10 @@ import com.axomiya.tinyasr.asr.AssameseSpellChecker
 import com.axomiya.tinyasr.asr.AssameseSpeechEngine
 import com.axomiya.tinyasr.asr.DecodingMode
 import com.axomiya.tinyasr.asr.EnginePhase
+import com.axomiya.tinyasr.asr.LanguagePackManager
 import com.axomiya.tinyasr.asr.NumeralStyle
 import com.axomiya.tinyasr.asr.PolishOptions
+import com.axomiya.tinyasr.asr.RecognitionLanguage
 import com.axomiya.tinyasr.data.TranscriptStore
 import com.axomiya.tinyasr.i18n.UiLanguage
 import com.axomiya.tinyasr.service.DictationService
@@ -25,6 +27,8 @@ import kotlinx.coroutines.launch
  * from the Quick Settings tile or home-screen widget.
  */
 class KothaLipiApp : Application() {
+    lateinit var packManager: LanguagePackManager
+        private set
     lateinit var speechEngine: AssameseSpeechEngine
         private set
     lateinit var transcriptStore: TranscriptStore
@@ -52,9 +56,12 @@ class KothaLipiApp : Application() {
         )
 
         transcriptStore = TranscriptStore(applicationContext)
-        speechEngine = AssameseSpeechEngine(applicationContext).apply {
+        packManager = LanguagePackManager(applicationContext)
+        val initialRecLang = RecognitionLanguage.fromCode(prefs.getString(KEY_REC_LANG, RecognitionLanguage.ASSAMESE.code))
+        speechEngine = AssameseSpeechEngine(applicationContext, packManager).apply {
             setDecodingMode(initialMode)
             setPolishOptions(initialPolish)
+            setRecognitionLanguage(initialRecLang)
         }
 
         // Auto-save finished background/foreground sessions when enabled in settings.
@@ -107,6 +114,7 @@ class KothaLipiApp : Application() {
         const val PREFS_NAME = "axomiya_voice_prefs"
         const val KEY_UI_LANG = "ui_lang"
         const val KEY_MODE = "decoding_mode"
+        const val KEY_REC_LANG = "recognition_language"
         const val KEY_POLISH_RA = "polish_normalize_ra"
         const val KEY_POLISH_DARI = "polish_use_dari"
         const val KEY_POLISH_PUNCT = "polish_punctuation"

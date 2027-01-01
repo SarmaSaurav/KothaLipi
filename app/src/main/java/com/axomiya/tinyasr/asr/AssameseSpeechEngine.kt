@@ -51,6 +51,9 @@ data class SpeechUiState(
     val partialNeedsSpace: Boolean = false,
     val audioLevel: Float = 0f,
     val decodingMode: DecodingMode = DecodingMode.ACCURATE,
+    val recognitionLanguage: RecognitionLanguage = RecognitionLanguage.ASSAMESE,
+    val detectedLanguage: String? = null, // "as" or "en" once resolved
+    val isDetectingLanguage: Boolean = false,
     val polishOptions: PolishOptions = PolishOptions(),
     val chunkMs: Int = 0,
     val engineVersion: Int = 0,
@@ -68,16 +71,27 @@ data class SpeechUiState(
 }
 
 /**
- * Owns the native TinyASR model handle and handles both:
- * 1. Live microphone dictation (`AudioRecord` -> `tinyasr_session_*`)
- * 2. Offline voice-note / audio file transcription (`MediaCodec` -> `tinyasr_file_*`)
+ * Owns the native TinyASR model handles (bundled Assamese + optional lazy-loaded English & `tinylid`)
+ * and handles both live microphone dictation and offline voice-note/audio file transcription.
  */
-class AssameseSpeechEngine(private val appContext: Context) {
+class AssameseSpeechEngine(
+    private val appContext: Context,
+    private val packManager: LanguagePackManager,
+) {
     private val _state = MutableStateFlow(SpeechUiState())
     val state: StateFlow<SpeechUiState> = _state.asStateFlow()
 
     @Volatile
-    private var modelsPtr: Long = 0L
+    private var asModelsPtr: Long = 0L
+
+    @Volatile
+    private var enModelsPtr: Long = 0L
+
+    @Volatile
+    private var lidPtr: Long = 0L
+
+    @Volatile
+    private var extractedPaths: ModelPaths? = null
 
     private val modelLock = Any()
     private val isRecording = AtomicBoolean(false)
@@ -102,19 +116,21 @@ class AssameseSpeechEngine(private val appContext: Context) {
                 val paths = ModelExtractor.ensureExtracted(appContext) { progress ->
                     _state.update { it.copy(extractProgress = progress) }
                 }
+                extractedPaths = paths
+                packManager.refresh()
 
                 _state.update { it.copy(phase = EnginePhase.LOADING) }
 
                 val ptr = synchronized(modelLock) {
-                    if (modelsPtr != 0L) {
-                        modelsPtr
+                    if (asModelsPtr != 0L) {
+                        asModelsPtr
                     } else {
                         TinyAsrNative.nativeLoadModels(
                             asrPath = paths.asrPath,
                             vadPath = paths.vadPath,
                             paraPath = paths.paraPath,
-                            threads = 0, // Auto-pin to big cores
-                        ).also { modelsPtr = it }
+                            threads = 0,
+                        ).also { asModelsPtr = it }
                     }
                 }
 
@@ -133,7 +149,6 @@ class AssameseSpeechEngine(private val appContext: Context) {
                     )
                 }
 
-                // If user shared a WhatsApp voice note while the model was still loading, run it now.
                 val pending = pendingFileRequest
                 pendingFileRequest = null
                 if (pending != null) {
@@ -151,8 +166,90 @@ class AssameseSpeechEngine(private val appContext: Context) {
         }
     }
 
+    private fun ensureEnglishModelLoaded(): Long {
+        synchronized(modelLock) {
+            if (enModelsPtr != 0L) return enModelsPtr
+            val enFile = packManager.englishModelFile
+            if (!enFile.exists()) {
+                throw IllegalStateException("English language pack is not installed")
+            }
+            val paths = extractedPaths ?: throw IllegalStateException("Base models not ready")
+            return TinyAsrNative.nativeLoadModels(
+                asrPath = enFile.absolutePath,
+                vadPath = paths.vadPath,
+                paraPath = paths.paraPath,
+                threads = 0,
+            ).also {
+                enModelsPtr = it
+                Log.i(TAG, "Loaded optional English model pack")
+            }
+        }
+    }
+
+    private fun ensureLidLoaded(): Long {
+        synchronized(modelLock) {
+            if (lidPtr != 0L) return lidPtr
+            val lidFile = packManager.tinyLidModelFile
+            if (!lidFile.exists()) return 0L
+            val vadPath = extractedPaths?.vadPath
+            return try {
+                TinyAsrNative.nativeLidLoad(
+                    lidPath = lidFile.absolutePath,
+                    vadPath = vadPath,
+                    threads = 0,
+                ).also {
+                    lidPtr = it
+                    Log.i(TAG, "Loaded optional tinylid model")
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to load tinylid", t)
+                0L
+            }
+        }
+    }
+
+    fun unloadEnglishModel() {
+        synchronized(modelLock) {
+            if (enModelsPtr != 0L) {
+                TinyAsrNative.nativeFreeModels(enModelsPtr)
+                enModelsPtr = 0L
+            }
+        }
+        if (_state.value.recognitionLanguage != RecognitionLanguage.ASSAMESE) {
+            _state.update { it.copy(recognitionLanguage = RecognitionLanguage.ASSAMESE, detectedLanguage = null) }
+        }
+    }
+
+    fun unloadTinyLid() {
+        synchronized(modelLock) {
+            if (lidPtr != 0L) {
+                TinyAsrNative.nativeLidFree(lidPtr)
+                lidPtr = 0L
+            }
+        }
+        if (_state.value.recognitionLanguage == RecognitionLanguage.AUTO) {
+            _state.update { it.copy(recognitionLanguage = RecognitionLanguage.ASSAMESE, detectedLanguage = null) }
+        }
+    }
+
     fun setDecodingMode(mode: DecodingMode) {
         _state.update { it.copy(decodingMode = mode) }
+    }
+
+    fun setRecognitionLanguage(language: RecognitionLanguage) {
+        val packs = packManager.state.value
+        val resolved = when (language) {
+            RecognitionLanguage.ENGLISH -> if (packs.hasEnglishPack) RecognitionLanguage.ENGLISH else RecognitionLanguage.ASSAMESE
+            RecognitionLanguage.AUTO -> if (packs.hasEnglishPack && packs.hasTinyLid) {
+                RecognitionLanguage.AUTO
+            } else if (packs.hasEnglishPack) {
+                RecognitionLanguage.ENGLISH
+            } else {
+                RecognitionLanguage.ASSAMESE
+            }
+            RecognitionLanguage.ASSAMESE -> RecognitionLanguage.ASSAMESE
+        }
+        _state.update { it.copy(recognitionLanguage = resolved, detectedLanguage = null) }
     }
 
     fun setPolishOptions(options: PolishOptions) {
@@ -180,6 +277,7 @@ class AssameseSpeechEngine(private val appContext: Context) {
                 committedText = "",
                 partialText = "",
                 partialNeedsSpace = false,
+                detectedLanguage = null,
                 lastSrtContent = null,
                 lastDurationMs = 0L,
                 lastSource = TranscriptSource.MIC,
@@ -192,17 +290,42 @@ class AssameseSpeechEngine(private val appContext: Context) {
         _state.update { it.copy(completedSession = null) }
     }
 
+    private fun polishIfAssamese(text: String, lang: String, opts: PolishOptions): String {
+        return if (lang == ASSAMESE_LANG_CODE) AssameseTextPolisher.polish(text, opts) else text
+    }
+
+    private fun detectLanguageCode(pcm: FloatArray, count: Int): String {
+        val lid = ensureLidLoaded()
+        if (lid == 0L || count < SAMPLE_RATE / 4) return ASSAMESE_LANG_CODE
+        val res = TinyAsrNative.nativeLidDetect(lid, pcm, count, "as,en")
+        val code = res.substringBefore(':').lowercase()
+        Log.i(TAG, "tinylid result='$res' -> '$code'")
+        return if (code == ENGLISH_LANG_CODE && packManager.state.value.hasEnglishPack) {
+            ENGLISH_LANG_CODE
+        } else {
+            ASSAMESE_LANG_CODE
+        }
+    }
+
+    private fun modelPtrFor(lang: String): Long {
+        return if (lang == ENGLISH_LANG_CODE) ensureEnglishModelLoaded() else asModelsPtr
+    }
+
     @SuppressLint("MissingPermission")
     fun startListening(freshSession: Boolean = false) {
         if (_state.value.phase != EnginePhase.READY) return
-        val ptr = modelsPtr
-        if (ptr == 0L) return
+        if (asModelsPtr == 0L) return
         if (!isRecording.compareAndSet(false, true)) return
 
         val mode = _state.value.decodingMode
         val polishOpts = _state.value.polishOptions
+        val requestedLang = _state.value.recognitionLanguage
+        val useAuto = requestedLang == RecognitionLanguage.AUTO &&
+            packManager.state.value.hasEnglishPack &&
+            packManager.state.value.hasTinyLid
         val baseText = if (freshSession) "" else _state.value.committedText
         val startMs = System.currentTimeMillis()
+
         _state.update {
             it.copy(
                 phase = EnginePhase.LISTENING,
@@ -210,6 +333,8 @@ class AssameseSpeechEngine(private val appContext: Context) {
                 partialText = "",
                 partialNeedsSpace = false,
                 audioLevel = 0f,
+                detectedLanguage = if (useAuto) null else requestedLang.code,
+                isDetectingLanguage = useAuto,
                 lastSource = TranscriptSource.MIC,
                 lastSrtContent = null,
                 errorMessage = null,
@@ -221,16 +346,31 @@ class AssameseSpeechEngine(private val appContext: Context) {
             TinyAsrNative.nativePinBigCores()
 
             var sessionPtr = 0L
+            var activeLang = if (useAuto) ASSAMESE_LANG_CODE else requestedLang.code
             var recorder: AudioRecord? = null
             val assembler = TranscriptAssembler(baseText)
 
-            try {
+            val autoBuffer = if (useAuto) FloatArray(LID_LIVE_SAMPLES + CHUNK_SAMPLES) else null
+            var autoBufferPos = 0
+
+            fun openSession(lang: String) {
+                activeLang = lang
+                val ptr = modelPtrFor(lang)
                 sessionPtr = TinyAsrNative.nativeSessionNew(
                     modelsPtr = ptr,
-                    lang = ASSAMESE_LANG_CODE,
+                    lang = lang,
                     beam = mode.beam,
                     lowCpu = mode.lowCpu,
                 )
+                _state.update {
+                    it.copy(detectedLanguage = lang, isDetectingLanguage = false)
+                }
+            }
+
+            try {
+                if (!useAuto) {
+                    openSession(requestedLang.code)
+                }
 
                 val minBufBytes = AudioRecord.getMinBufferSize(
                     SAMPLE_RATE,
@@ -273,13 +413,36 @@ class AssameseSpeechEngine(private val appContext: Context) {
                     val targetLevel = (rms * 5.2f).coerceIn(0f, 1f)
                     smoothedLevel = smoothedLevel * 0.65f + targetLevel * 0.35f
 
+                    if (sessionPtr == 0L && autoBuffer != null) {
+                        val copyLen = minOf(read, autoBuffer.size - autoBufferPos)
+                        System.arraycopy(floatBuf, 0, autoBuffer, autoBufferPos, copyLen)
+                        autoBufferPos += copyLen
+                        _state.update { it.copy(audioLevel = smoothedLevel) }
+
+                        if (autoBufferPos >= LID_LIVE_SAMPLES) {
+                            val detected = detectLanguageCode(autoBuffer, autoBufferPos)
+                            openSession(detected)
+                            val events = TinyAsrNative.nativeSessionPush(sessionPtr, autoBuffer, autoBufferPos)
+                            assembler.applyEventsJson(events)
+                            _state.update {
+                                it.copy(
+                                    committedText = polishIfAssamese(assembler.finalizedText(), activeLang, polishOpts),
+                                    partialText = polishIfAssamese(assembler.partialText(), activeLang, polishOpts),
+                                    partialNeedsSpace = assembler.needsSpaceBeforePartial(),
+                                    audioLevel = smoothedLevel,
+                                )
+                            }
+                        }
+                        continue
+                    }
+
                     val events = TinyAsrNative.nativeSessionPush(sessionPtr, floatBuf, read)
                     assembler.applyEventsJson(events)
 
                     _state.update {
                         it.copy(
-                            committedText = AssameseTextPolisher.polish(assembler.finalizedText(), polishOpts),
-                            partialText = AssameseTextPolisher.polish(assembler.partialText(), polishOpts),
+                            committedText = polishIfAssamese(assembler.finalizedText(), activeLang, polishOpts),
+                            partialText = polishIfAssamese(assembler.partialText(), activeLang, polishOpts),
                             partialNeedsSpace = assembler.needsSpaceBeforePartial(),
                             audioLevel = smoothedLevel,
                         )
@@ -288,11 +451,23 @@ class AssameseSpeechEngine(private val appContext: Context) {
 
                 _state.update { it.copy(phase = EnginePhase.FINALIZING, audioLevel = 0f) }
 
-                val finalEvents = TinyAsrNative.nativeSessionFinish(sessionPtr)
-                assembler.applyEventsJson(finalEvents)
-                assembler.clearPartial()
+                // If user stopped before 2.4 s in Auto mode, detect on what we captured and push it all now.
+                if (sessionPtr == 0L && autoBuffer != null && autoBufferPos > 0) {
+                    val detected = detectLanguageCode(autoBuffer, autoBufferPos)
+                    openSession(detected)
+                    val events = TinyAsrNative.nativeSessionPush(sessionPtr, autoBuffer, autoBufferPos)
+                    assembler.applyEventsJson(events)
+                }
 
-                val finalPolished = AssameseTextPolisher.polish(assembler.finalizedText(), polishOpts)
+                val finalPolished = if (sessionPtr != 0L) {
+                    val finalEvents = TinyAsrNative.nativeSessionFinish(sessionPtr)
+                    assembler.applyEventsJson(finalEvents)
+                    assembler.clearPartial()
+                    polishIfAssamese(assembler.finalizedText(), activeLang, polishOpts)
+                } else {
+                    baseText
+                }
+
                 val elapsedMs = (System.currentTimeMillis() - startMs).coerceAtLeast(0L)
 
                 _state.update {
@@ -301,6 +476,7 @@ class AssameseSpeechEngine(private val appContext: Context) {
                         committedText = finalPolished,
                         partialText = "",
                         partialNeedsSpace = false,
+                        isDetectingLanguage = false,
                         audioLevel = 0f,
                         lastSource = TranscriptSource.MIC,
                         lastDurationMs = elapsedMs,
@@ -321,9 +497,10 @@ class AssameseSpeechEngine(private val appContext: Context) {
                 Log.e(TAG, "Listening session error", t)
                 _state.update {
                     it.copy(
-                        phase = if (modelsPtr != 0L) EnginePhase.READY else EnginePhase.ERROR,
+                        phase = if (asModelsPtr != 0L) EnginePhase.READY else EnginePhase.ERROR,
                         partialText = "",
                         partialNeedsSpace = false,
+                        isDetectingLanguage = false,
                         audioLevel = 0f,
                         errorMessage = t.message ?: t.javaClass.simpleName,
                     )
@@ -361,11 +538,14 @@ class AssameseSpeechEngine(private val appContext: Context) {
             return
         }
         if (currentPhase != EnginePhase.READY) return
-        val ptr = modelsPtr
-        if (ptr == 0L) return
+        if (asModelsPtr == 0L) return
 
         val mode = _state.value.decodingMode
         val polishOpts = _state.value.polishOptions
+        val requestedLang = _state.value.recognitionLanguage
+        val useAuto = requestedLang == RecognitionLanguage.AUTO &&
+            packManager.state.value.hasEnglishPack &&
+            packManager.state.value.hasTinyLid
         cancelFileFlag.set(false)
 
         _state.update {
@@ -376,6 +556,8 @@ class AssameseSpeechEngine(private val appContext: Context) {
                 committedText = "",
                 partialText = "",
                 partialNeedsSpace = false,
+                detectedLanguage = if (useAuto) null else requestedLang.code,
+                isDetectingLanguage = useAuto,
                 lastSource = TranscriptSource.FILE,
                 lastSrtContent = null,
                 lastDurationMs = 0L,
@@ -386,36 +568,52 @@ class AssameseSpeechEngine(private val appContext: Context) {
         workerThread = thread(name = "TinyAsrFile", isDaemon = true) {
             TinyAsrNative.nativePinBigCores()
             var filePtr = 0L
+            var activeLang = if (useAuto) ASSAMESE_LANG_CODE else requestedLang.code
             val allWords = mutableListOf<WordToken>()
             var knownDurationMs = 0L
             var totalSamples = 0L
 
-            try {
-                filePtr = TinyAsrNative.nativeFileNew(
-                    modelsPtr = ptr,
-                    lang = ASSAMESE_LANG_CODE,
-                    beam = mode.beam,
-                )
+            val autoBuffer = if (useAuto) FloatArray(LID_FILE_SAMPLES) else null
+            var autoBufferPos = 0
 
-                fun drainReady() {
-                    while (!cancelFileFlag.get()) {
-                        val json = TinyAsrNative.nativeFileNext(filePtr) ?: break
-                        val words = parseWordArray(json)
-                        if (words.isNotEmpty()) {
-                            allWords.addAll(words)
-                            val text = AssameseTextPolisher.polish(
-                                TranscriptAssembler.renderWords(allWords),
-                                polishOpts,
+            fun drainReady() {
+                while (!cancelFileFlag.get() && filePtr != 0L) {
+                    val json = TinyAsrNative.nativeFileNext(filePtr) ?: break
+                    val words = parseWordArray(json)
+                    if (words.isNotEmpty()) {
+                        allWords.addAll(words)
+                        val text = polishIfAssamese(
+                            TranscriptAssembler.renderWords(allWords),
+                            activeLang,
+                            polishOpts,
+                        )
+                        val prog = TinyAsrNative.nativeFileProgress(filePtr).coerceIn(0f, 0.99f)
+                        _state.update {
+                            it.copy(
+                                committedText = text,
+                                fileProgress = maxOf(it.fileProgress, prog),
                             )
-                            val prog = TinyAsrNative.nativeFileProgress(filePtr).coerceIn(0f, 0.99f)
-                            _state.update {
-                                it.copy(
-                                    committedText = text,
-                                    fileProgress = maxOf(it.fileProgress, prog),
-                                )
-                            }
                         }
                     }
+                }
+            }
+
+            fun openFile(lang: String) {
+                activeLang = lang
+                val ptr = modelPtrFor(lang)
+                filePtr = TinyAsrNative.nativeFileNew(
+                    modelsPtr = ptr,
+                    lang = lang,
+                    beam = mode.beam,
+                )
+                _state.update {
+                    it.copy(detectedLanguage = lang, isDetectingLanguage = false)
+                }
+            }
+
+            try {
+                if (!useAuto) {
+                    openFile(requestedLang.code)
                 }
 
                 AudioFileDecoder.decodeTo16kMono(
@@ -426,9 +624,27 @@ class AssameseSpeechEngine(private val appContext: Context) {
                     if (cancelFileFlag.get()) {
                         throw CancelledException()
                     }
-                    TinyAsrNative.nativeFilePush(filePtr, chunk, count)
                     totalSamples += count
-                    drainReady()
+
+                    if (filePtr == 0L && autoBuffer != null) {
+                        val copyLen = minOf(count, autoBuffer.size - autoBufferPos)
+                        System.arraycopy(chunk, 0, autoBuffer, autoBufferPos, copyLen)
+                        autoBufferPos += copyLen
+                        if (autoBufferPos >= autoBuffer.size) {
+                            val detected = detectLanguageCode(autoBuffer, autoBufferPos)
+                            openFile(detected)
+                            TinyAsrNative.nativeFilePush(filePtr, autoBuffer, autoBufferPos)
+                            if (count > copyLen) {
+                                val rem = chunk.copyOfRange(copyLen, count)
+                                TinyAsrNative.nativeFilePush(filePtr, rem, rem.size)
+                            }
+                            drainReady()
+                        }
+                    } else {
+                        TinyAsrNative.nativeFilePush(filePtr, chunk, count)
+                        drainReady()
+                    }
+
                     if (knownDurationMs > 0L) {
                         val decodedMs = (totalSamples * 1000L) / SAMPLE_RATE
                         val decodeRatio = (decodedMs.toFloat() / knownDurationMs.toFloat()).coerceIn(0f, 0.95f)
@@ -440,20 +656,29 @@ class AssameseSpeechEngine(private val appContext: Context) {
                     throw CancelledException()
                 }
 
-                TinyAsrNative.nativeFileFinish(filePtr)
-                drainReady()
+                if (filePtr == 0L && autoBuffer != null && autoBufferPos > 0) {
+                    val detected = detectLanguageCode(autoBuffer, autoBufferPos)
+                    openFile(detected)
+                    TinyAsrNative.nativeFilePush(filePtr, autoBuffer, autoBufferPos)
+                }
+
+                if (filePtr != 0L) {
+                    TinyAsrNative.nativeFileFinish(filePtr)
+                    drainReady()
+                }
 
                 val durationMs = if (knownDurationMs > 0L) {
                     knownDurationMs
                 } else {
                     (totalSamples * 1000L) / SAMPLE_RATE
                 }
-                val finalText = AssameseTextPolisher.polish(
+                val finalText = polishIfAssamese(
                     TranscriptAssembler.renderWords(allWords),
+                    activeLang,
                     polishOpts,
                 )
                 val srt = SubtitleExporter.toSrt(allWords) { s ->
-                    AssameseTextPolisher.polish(s, polishOpts)
+                    polishIfAssamese(s, activeLang, polishOpts)
                 }
 
                 _state.update {
@@ -461,6 +686,7 @@ class AssameseSpeechEngine(private val appContext: Context) {
                         phase = EnginePhase.READY,
                         committedText = finalText,
                         partialText = "",
+                        isDetectingLanguage = false,
                         activeFileName = null,
                         fileProgress = 1f,
                         lastSource = TranscriptSource.FILE,
@@ -483,6 +709,7 @@ class AssameseSpeechEngine(private val appContext: Context) {
                 _state.update {
                     it.copy(
                         phase = EnginePhase.READY,
+                        isDetectingLanguage = false,
                         activeFileName = null,
                         fileProgress = 0f,
                     )
@@ -491,7 +718,8 @@ class AssameseSpeechEngine(private val appContext: Context) {
                 Log.e(TAG, "File transcription error", t)
                 _state.update {
                     it.copy(
-                        phase = if (modelsPtr != 0L) EnginePhase.READY else EnginePhase.ERROR,
+                        phase = if (asModelsPtr != 0L) EnginePhase.READY else EnginePhase.ERROR,
+                        isDetectingLanguage = false,
                         activeFileName = null,
                         fileProgress = 0f,
                         errorMessage = t.message ?: t.javaClass.simpleName,
@@ -521,9 +749,17 @@ class AssameseSpeechEngine(private val appContext: Context) {
             }
         }
         synchronized(modelLock) {
-            if (modelsPtr != 0L) {
-                TinyAsrNative.nativeFreeModels(modelsPtr)
-                modelsPtr = 0L
+            if (asModelsPtr != 0L) {
+                TinyAsrNative.nativeFreeModels(asModelsPtr)
+                asModelsPtr = 0L
+            }
+            if (enModelsPtr != 0L) {
+                TinyAsrNative.nativeFreeModels(enModelsPtr)
+                enModelsPtr = 0L
+            }
+            if (lidPtr != 0L) {
+                TinyAsrNative.nativeLidFree(lidPtr)
+                lidPtr = 0L
             }
         }
     }
@@ -575,7 +811,11 @@ class AssameseSpeechEngine(private val appContext: Context) {
     companion object {
         private const val TAG = "AssameseSpeechEngine"
         const val ASSAMESE_LANG_CODE = "as"
+        const val ENGLISH_LANG_CODE = "en"
         private const val SAMPLE_RATE = 16_000
         private const val CHUNK_SAMPLES = 1_280
+        // Buffer first 2.4 s of live mic audio (or up to 12 s of a file) for tinylid Auto mode.
+        private const val LID_LIVE_SAMPLES = 38_400
+        private const val LID_FILE_SAMPLES = 192_000
     }
 }

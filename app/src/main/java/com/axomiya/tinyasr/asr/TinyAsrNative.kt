@@ -47,4 +47,9 @@ object TinyAsrNative {
     external fun nativeFileProgress(filePtr: Long): Float
     external fun nativeFilePosition(filePtr: Long): Float
     external fun nativeFileFree(filePtr: Long)
+
+    // Spoken language identification API (tinylid.h).
+    external fun nativeLidLoad(lidPath: String, vadPath: String?, threads: Int): Long
+    external fun nativeLidDetect(lidPtr: Long, pcm: FloatArray, length: Int, candidates: String): String
+    external fun nativeLidFree(lidPtr: Long)
 }

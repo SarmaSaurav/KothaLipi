@@ -81,7 +81,6 @@ An offline, on-device **Assamese (`as`)** speech-to-text Android app built with 
 
 ## Planned Roadmap
 
-- **v1.5:** Optional on-demand English pack + `tinylid` spoken language detection
 - **v2.0:** Accessibility & companion tools (on-device TTS read-back, optional offline translation)
 
 ## Credits & License
@@ -89,4 +88,5 @@ An offline, on-device **Assamese (`as`)** speech-to-text Android app built with 
 - Speech recognition engine & Assamese model pack: [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR) & [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) (Apache 2.0).
 - Voice activity detection: Silero VAD (included in TinyASR model bundle).
 - Offline Assamese spell-check dictionary: [`chaipau/Assamese-Spellchecker`](https://github.com/chaipau/Assamese-Spellchecker) (`app/src/main/assets/dict/as_IN.dic`, 18,347 words, MPL/LGPL/GPL; original wordlist contributors Amitakhya Phukan & Navanath Saharia).
+- Optional English pack & spoken language ID (`tinylid`): offline user-importable from [`TelegramMessenger/TinyASR`](https://huggingface.co/TelegramMessenger/TinyASR) (`en-ru-uk.tzf.gz`, `tinylid.bin.gz`, Apache 2.0) — zero `INTERNET` permission required.
 - App source code licensed under the [Apache License 2.0](LICENSE).

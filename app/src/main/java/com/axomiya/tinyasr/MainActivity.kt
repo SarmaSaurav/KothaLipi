@@ -29,6 +29,8 @@ import androidx.core.content.ContextCompat
 import com.axomiya.tinyasr.asr.AssameseGrammarChecker
 import com.axomiya.tinyasr.asr.AssameseSpeechEngine
 import com.axomiya.tinyasr.asr.EnginePhase
+import com.axomiya.tinyasr.asr.RecognitionLanguage
+import kotlin.concurrent.thread
 import com.axomiya.tinyasr.data.TranscriptStore
 import com.axomiya.tinyasr.i18n.UiLanguage
 import com.axomiya.tinyasr.i18n.stringsFor
@@ -75,6 +77,42 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val englishPackPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            thread(name = "ImportEnPack", isDaemon = true) {
+                val res = app.packManager.importEnglishPack(uri)
+                runOnUiThread {
+                    val msg = if (res.isSuccess) {
+                        stringsFor(app.currentUiLanguage()).packImportOk
+                    } else {
+                        res.exceptionOrNull()?.message ?: "Import failed"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private val tinyLidPicker = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            thread(name = "ImportTinyLid", isDaemon = true) {
+                val res = app.packManager.importTinyLid(uri)
+                runOnUiThread {
+                    val msg = if (res.isSuccess) {
+                        stringsFor(app.currentUiLanguage()).packImportOk
+                    } else {
+                        res.exceptionOrNull()?.message ?: "Import failed"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
     private val exportDocumentLauncher = registerForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain")
     ) { uri ->
@@ -110,6 +148,7 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val uiState by speechEngine.state.collectAsState()
+            val packsState by app.packManager.state.collectAsState()
             val records by transcriptStore.records.collectAsState()
             var uiLanguage by remember { mutableStateOf(initialLang) }
             var autoSave by remember { mutableStateOf(initialAutoSave) }
@@ -149,6 +188,7 @@ class MainActivity : ComponentActivity() {
             AxomiyaVoiceTheme {
                 DictationScreen(
                     uiState = uiState,
+                    packsState = packsState,
                     strings = strings,
                     uiLanguage = uiLanguage,
                     records = records,
@@ -162,6 +202,25 @@ class MainActivity : ComponentActivity() {
                         uiLanguage = lang
                         prefs.edit().putString(KothaLipiApp.KEY_UI_LANG, lang.code).apply()
                         DictationWidgetProvider.refreshAll(this)
+                    },
+                    onSelectRecognitionLanguage = { recLang ->
+                        speechEngine.setRecognitionLanguage(recLang)
+                        prefs.edit().putString(KothaLipiApp.KEY_REC_LANG, recLang.code).apply()
+                    },
+                    onImportEnglishPack = {
+                        englishPackPicker.launch(arrayOf("*/*"))
+                    },
+                    onImportTinyLid = {
+                        tinyLidPicker.launch(arrayOf("*/*"))
+                    },
+                    onRemoveEnglishPack = {
+                        speechEngine.unloadEnglishModel()
+                        app.packManager.removeEnglishPack()
+                        prefs.edit().putString(KothaLipiApp.KEY_REC_LANG, RecognitionLanguage.ASSAMESE.code).apply()
+                    },
+                    onRemoveTinyLid = {
+                        speechEngine.unloadTinyLid()
+                        app.packManager.removeTinyLid()
                     },
                     onToggleMode = { mode ->
                         speechEngine.setDecodingMode(mode)

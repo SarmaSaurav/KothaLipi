@@ -101,15 +101,19 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.content.Intent
+import android.net.Uri
 import android.provider.Settings
 import android.view.inputmethod.InputMethodManager
 import com.axomiya.tinyasr.asr.AssameseGrammarChecker
 import com.axomiya.tinyasr.asr.DecodingMode
 import com.axomiya.tinyasr.asr.EnginePhase
 import com.axomiya.tinyasr.asr.GrammarIssue
+import com.axomiya.tinyasr.asr.LanguagePackManager
+import com.axomiya.tinyasr.asr.LanguagePacksState
 import com.axomiya.tinyasr.asr.ModelExtractor
 import com.axomiya.tinyasr.asr.NumeralStyle
 import com.axomiya.tinyasr.asr.PolishOptions
+import com.axomiya.tinyasr.asr.RecognitionLanguage
 import com.axomiya.tinyasr.asr.SpeechUiState
 import com.axomiya.tinyasr.data.TranscriptRecord
 import com.axomiya.tinyasr.i18n.AppStrings
@@ -132,6 +136,7 @@ private val EaseOut = CubicBezierEasing(0.22f, 1f, 0.36f, 1f)
 @Composable
 fun DictationScreen(
     uiState: SpeechUiState,
+    packsState: LanguagePacksState,
     strings: AppStrings,
     uiLanguage: UiLanguage,
     records: List<TranscriptRecord>,
@@ -142,6 +147,11 @@ fun DictationScreen(
     permanentlyDenied: Boolean,
     onSelectTab: (AppTab) -> Unit,
     onToggleLanguage: (UiLanguage) -> Unit,
+    onSelectRecognitionLanguage: (RecognitionLanguage) -> Unit,
+    onImportEnglishPack: () -> Unit,
+    onImportTinyLid: () -> Unit,
+    onRemoveEnglishPack: () -> Unit,
+    onRemoveTinyLid: () -> Unit,
     onToggleMode: (DecodingMode) -> Unit,
     onUpdatePolish: (PolishOptions) -> Unit,
     onToggleAutoSave: (Boolean) -> Unit,
@@ -295,8 +305,17 @@ fun DictationScreen(
             } else {
                 StatusAndModeStrip(
                     uiState = uiState,
+                    packsState = packsState,
                     strings = strings,
                     elapsedSeconds = elapsedSeconds,
+                    onCycleRecognitionLang = {
+                        val next = when (uiState.recognitionLanguage) {
+                            RecognitionLanguage.ASSAMESE -> RecognitionLanguage.ENGLISH
+                            RecognitionLanguage.ENGLISH -> if (packsState.hasTinyLid) RecognitionLanguage.AUTO else RecognitionLanguage.ASSAMESE
+                            RecognitionLanguage.AUTO -> RecognitionLanguage.ASSAMESE
+                        }
+                        onSelectRecognitionLanguage(next)
+                    },
                     onToggleMode = onToggleMode,
                     onImportAudio = onImportAudio,
                 )
@@ -488,7 +507,13 @@ fun DictationScreen(
             SettingsAndModelSheet(
                 strings = strings,
                 uiState = uiState,
+                packsState = packsState,
                 autoSave = autoSave,
+                onSelectRecognitionLanguage = onSelectRecognitionLanguage,
+                onImportEnglishPack = onImportEnglishPack,
+                onImportTinyLid = onImportTinyLid,
+                onRemoveEnglishPack = onRemoveEnglishPack,
+                onRemoveTinyLid = onRemoveTinyLid,
                 onToggleMode = onToggleMode,
                 onUpdatePolish = onUpdatePolish,
                 onToggleAutoSave = onToggleAutoSave,
@@ -669,8 +694,10 @@ private fun TabSegment(
 @Composable
 private fun StatusAndModeStrip(
     uiState: SpeechUiState,
+    packsState: LanguagePacksState,
     strings: AppStrings,
     elapsedSeconds: Int,
+    onCycleRecognitionLang: () -> Unit,
     onToggleMode: (DecodingMode) -> Unit,
     onImportAudio: () -> Unit,
 ) {
@@ -682,15 +709,24 @@ private fun StatusAndModeStrip(
         EnginePhase.READY ->
             "${strings.statusReady} · ${strings.offlineBadge}" to MaterialTheme.colorScheme.primary
         EnginePhase.LISTENING -> {
-            val mins = elapsedSeconds / 60
-            val secs = elapsedSeconds % 60
-            val timeStr = String.format(Locale.US, "%d:%02d", mins, secs)
-            "${strings.statusListening} · $timeStr" to MaterialTheme.colorScheme.secondary
+            if (uiState.isDetectingLanguage) {
+                strings.statusDetectingLang to MaterialTheme.colorScheme.tertiary
+            } else {
+                val mins = elapsedSeconds / 60
+                val secs = elapsedSeconds % 60
+                val timeStr = String.format(Locale.US, "%d:%02d", mins, secs)
+                val langTag = if (packsState.hasEnglishPack && uiState.detectedLanguage != null) {
+                    " · ${uiState.detectedLanguage.uppercase(Locale.US)}"
+                } else {
+                    ""
+                }
+                "${strings.statusListening}$langTag · $timeStr" to MaterialTheme.colorScheme.secondary
+            }
         }
         EnginePhase.FINALIZING ->
             strings.statusFinalizing to MaterialTheme.colorScheme.tertiary
         EnginePhase.TRANSCRIBING_FILE ->
-            strings.statusTranscribingFile to MaterialTheme.colorScheme.tertiary
+            (if (uiState.isDetectingLanguage) strings.statusDetectingLang else strings.statusTranscribingFile) to MaterialTheme.colorScheme.tertiary
         EnginePhase.ERROR ->
             strings.statusError to MaterialTheme.colorScheme.error
     }
@@ -731,6 +767,47 @@ private fun StatusAndModeStrip(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
+            if (packsState.hasEnglishPack) {
+                val langLabel = when (uiState.recognitionLanguage) {
+                    RecognitionLanguage.ASSAMESE -> strings.langAs
+                    RecognitionLanguage.ENGLISH -> strings.langEn
+                    RecognitionLanguage.AUTO -> strings.langAuto
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (uiState.recognitionLanguage != RecognitionLanguage.ASSAMESE) {
+                        MaterialTheme.colorScheme.primaryContainer
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .height(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = isReady, onClick = onCycleRecognitionLang),
+                ) {
+                    Box(
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = langLabel,
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
+                            color = if (isReady) {
+                                if (uiState.recognitionLanguage != RecognitionLanguage.ASSAMESE) {
+                                    MaterialTheme.colorScheme.onPrimaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                            },
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+                }
+            }
             QuietActionChip(
                 icon = Icons.Outlined.AudioFile,
                 label = strings.importAudio,
@@ -1486,7 +1563,13 @@ private fun PermissionCard(
 private fun SettingsAndModelSheet(
     strings: AppStrings,
     uiState: SpeechUiState,
+    packsState: LanguagePacksState,
     autoSave: Boolean,
+    onSelectRecognitionLanguage: (RecognitionLanguage) -> Unit,
+    onImportEnglishPack: () -> Unit,
+    onImportTinyLid: () -> Unit,
+    onRemoveEnglishPack: () -> Unit,
+    onRemoveTinyLid: () -> Unit,
     onToggleMode: (DecodingMode) -> Unit,
     onUpdatePolish: (PolishOptions) -> Unit,
     onToggleAutoSave: (Boolean) -> Unit,
@@ -1619,6 +1702,21 @@ private fun SettingsAndModelSheet(
         Spacer(modifier = Modifier.height(16.dp))
 
         KeyboardSetupSection(strings = strings)
+
+        Spacer(modifier = Modifier.height(20.dp))
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        Spacer(modifier = Modifier.height(16.dp))
+
+        LanguagePacksSection(
+            strings = strings,
+            packsState = packsState,
+            selectedLanguage = uiState.recognitionLanguage,
+            onSelectRecognitionLanguage = onSelectRecognitionLanguage,
+            onImportEnglish = onImportEnglishPack,
+            onImportLid = onImportTinyLid,
+            onRemoveEnglish = onRemoveEnglishPack,
+            onRemoveLid = onRemoveTinyLid,
+        )
 
         Spacer(modifier = Modifier.height(20.dp))
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
@@ -1840,6 +1938,221 @@ private fun KeyboardSetupSection(strings: AppStrings) {
             contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
         ) {
             Text(strings.chooseKeyboard, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+@Composable
+private fun LanguagePacksSection(
+    strings: AppStrings,
+    packsState: LanguagePacksState,
+    selectedLanguage: RecognitionLanguage,
+    onSelectRecognitionLanguage: (RecognitionLanguage) -> Unit,
+    onImportEnglish: () -> Unit,
+    onImportLid: () -> Unit,
+    onRemoveEnglish: () -> Unit,
+    onRemoveLid: () -> Unit,
+) {
+    val context = LocalContext.current
+    fun openUrl(url: String) {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    }
+
+    Text(
+        text = strings.packsSectionTitle,
+        style = MaterialTheme.typography.titleMedium,
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+    Spacer(modifier = Modifier.height(4.dp))
+    Text(
+        text = strings.packsSectionHint,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+
+    if (packsState.isImporting) {
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary,
+                strokeWidth = 2.dp,
+                modifier = Modifier.size(16.dp),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = strings.packImporting,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+
+    Spacer(modifier = Modifier.height(12.dp))
+
+    // Assamese (bundled)
+    PackRow(
+        title = strings.packAssameseName,
+        subtitle = strings.packBundled,
+        installed = true,
+        canRemove = false,
+        strings = strings,
+        onDownload = {},
+        onImport = {},
+        onRemove = {},
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+
+    // English (optional offline import)
+    val enSub = if (packsState.hasEnglishPack) {
+        "${strings.packInstalled} · ${String.format(Locale.US, "%.1f MiB", packsState.englishBytes / 1_048_576f)}"
+    } else {
+        strings.packEnglishHint
+    }
+    PackRow(
+        title = strings.packEnglishName,
+        subtitle = enSub,
+        installed = packsState.hasEnglishPack,
+        canRemove = true,
+        strings = strings,
+        onDownload = { openUrl(LanguagePackManager.ENGLISH_DOWNLOAD_URL) },
+        onImport = onImportEnglish,
+        onRemove = onRemoveEnglish,
+    )
+    Spacer(modifier = Modifier.height(8.dp))
+
+    // tinylid (optional offline auto-detect)
+    val lidSub = if (packsState.hasTinyLid) {
+        "${strings.packInstalled} · ${String.format(Locale.US, "%.1f MiB", packsState.tinyLidBytes / 1_048_576f)}"
+    } else {
+        strings.packLidHint
+    }
+    PackRow(
+        title = strings.packLidName,
+        subtitle = lidSub,
+        installed = packsState.hasTinyLid,
+        canRemove = true,
+        strings = strings,
+        onDownload = { openUrl(LanguagePackManager.TINYLID_DOWNLOAD_URL) },
+        onImport = onImportLid,
+        onRemove = onRemoveLid,
+    )
+
+    if (packsState.hasEnglishPack) {
+        Spacer(modifier = Modifier.height(12.dp))
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(modifier = Modifier.padding(2.dp)) {
+                val options = buildList {
+                    add(RecognitionLanguage.ASSAMESE to strings.langAs)
+                    add(RecognitionLanguage.ENGLISH to strings.langEn)
+                    if (packsState.hasTinyLid) add(RecognitionLanguage.AUTO to strings.langAuto)
+                }
+                options.forEach { (lang, label) ->
+                    val selected = selectedLanguage == lang
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(36.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable { onSelectRecognitionLanguage(lang) },
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                ),
+                                color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PackRow(
+    title: String,
+    subtitle: String,
+    installed: Boolean,
+    canRemove: Boolean,
+    strings: AppStrings,
+    onDownload: () -> Unit,
+    onImport: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.background,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                if (installed && !canRemove) {
+                    Text(
+                        text = strings.packBundled,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                } else if (installed && canRemove) {
+                    TextButton(
+                        onClick = onRemove,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    ) {
+                        Text(
+                            text = strings.packRemove,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                }
+            }
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (!installed) {
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = onDownload,
+                        shape = RoundedCornerShape(8.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text(strings.packDownload, style = MaterialTheme.typography.labelMedium)
+                    }
+                    Button(
+                        onClick = onImport,
+                        shape = RoundedCornerShape(8.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
+                        modifier = Modifier.height(32.dp),
+                    ) {
+                        Text(strings.packImport, style = MaterialTheme.typography.labelMedium)
+                    }
+                }
+            }
         }
     }
 }

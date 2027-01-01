@@ -1,0 +1,5 @@
+• Assamese + English workflow with optional offline language pack import (still zero INTERNET permission)
+• Integrated tinylid spoken language detection for Auto mode across live dictation and audio files
+• Buffers initial speech in Auto mode so no words are lost while detecting Assamese vs English
+• Keeps Assamese script polish strictly scoped to Assamese transcripts
+• Added Language packs manager in Settings to open official TinyASR downloads, import .tzf/.gz or .bin/.gz files, validate locally, and remove packs
